@@ -806,8 +806,35 @@ export async function mockListBatchNotes(batchId: string): Promise<BatchNote[]> 
   return structuredClone(notes.get(batchId) ?? []);
 }
 
-export async function mockAddBatchNote(batchId: string, input: NewBatchNote): Promise<BatchNote> {
+/**
+ * Idempotency-Key (per batch) → the request that first used it and the note it
+ * created, as the backend does. A key is compared with that first request, not
+ * with the note's current body, so a later edit doesn't make a retry fail.
+ */
+const notesByKey = new Map<string, { noteId: string; request: NewBatchNote }>();
+
+export async function mockAddBatchNote(
+  batchId: string,
+  input: NewBatchNote,
+  idempotencyKey: string,
+): Promise<BatchNote> {
   await delay(200);
+
+  const keyId = `${batchId}:${idempotencyKey}`;
+  const seen = notesByKey.get(keyId);
+  if (seen) {
+    if (seen.request.author !== input.author || seen.request.body !== input.body) {
+      throw new ApiError({
+        code: "SERVER_ERROR",
+        status: 422,
+        message: "This Idempotency-Key was already used for a different note",
+      });
+    }
+    const existing = notes.get(batchId)?.find((n) => n.id === seen.noteId);
+    if (existing) return structuredClone(existing); // same note posted again: no duplicate
+    notesByKey.delete(keyId); // its note was deleted since, so the key is free again
+  }
+
   const note: BatchNote = {
     id: `note-${nextNoteId++}`,
     batch_id: batchId,
@@ -817,6 +844,7 @@ export async function mockAddBatchNote(batchId: string, input: NewBatchNote): Pr
     updated_at: null,
   };
   notes.set(batchId, [...(notes.get(batchId) ?? []), note]);
+  notesByKey.set(keyId, { noteId: note.id, request: { author: input.author, body: input.body } });
   return structuredClone(note);
 }
 

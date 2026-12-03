@@ -218,9 +218,20 @@ export async function listBatchNotes(batchId: string, signal?: AbortSignal): Pro
   return apiGet<BatchNote[]>(notesPath(batchId), signal);
 }
 
-export async function addBatchNote(batchId: string, note: NewBatchNote): Promise<BatchNote> {
-  if (USE_MOCK) return mockAddBatchNote(batchId, note);
-  return apiPost<BatchNote>(notesPath(batchId), note);
+/**
+ * Adds a note. `idempotencyKey` identifies this one note: send the same key
+ * when posting the same note again (e.g. after a timeout), and the backend
+ * returns the note it already saved instead of creating a second copy.
+ */
+export async function addBatchNote(
+  batchId: string,
+  note: NewBatchNote,
+  idempotencyKey: string,
+): Promise<BatchNote> {
+  if (USE_MOCK) return mockAddBatchNote(batchId, note, idempotencyKey);
+  return apiPost<BatchNote>(notesPath(batchId), note, undefined, {
+    "Idempotency-Key": idempotencyKey,
+  });
 }
 
 export async function updateBatchNote(

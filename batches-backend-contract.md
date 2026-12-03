@@ -795,6 +795,12 @@ CREATE INDEX batch_notes_batch_created ON batch_notes (batch_id, created_at);
 ```
 **Response** `201` (or `200`): the created `BatchNote`. `404` if the batch doesn't exist. `422` if `author` or `body` is empty or too long; the toast shows `message`.
 
+**Header** `Idempotency-Key: <uuid v4>`. The frontend always sends it, so the backend may require it (`Annotated[UUID, Header(alias="Idempotency-Key")]`).
+- The key is made once per note. Posting the **same** author and body again, e.g. after a timeout shows "Couldn't save the note", reuses the key. Different text gets a new key, and a successful post clears it.
+- A key the batch has already seen, with the same author and body as its first request: return the note it created (`200` or `201`), not a second copy.
+- A seen key with a different author or body: `422` with a readable `message`.
+- CORS: if `allow_headers` isn't `["*"]`, add `Idempotency-Key`, or the browser blocks the request.
+
 ### 7.5 `PATCH /batches/{batch_id}/notes/{note_id}` — edit
 **Request**
 ```json
@@ -1005,7 +1011,7 @@ These need answers when the backend is built. The frontend works either way, but
 
 **Notes**
 - [ ] `batch_notes` table with `ON DELETE CASCADE`
-- [ ] `GET` (oldest first, plain array), `POST {author, body}`, `PATCH {body}` (sets `updated_at`), `DELETE` (`204`)
+- [ ] `GET` (oldest first, plain array), `POST {author, body}` + `Idempotency-Key` header (§7.4), `PATCH {body}` (sets `updated_at`), `DELETE` (`204`)
 
 **Data**
 - [ ] Every pipeline table has `run_id` (or `batch_id` when `filter_by: "batch_id"`)

@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   keepPreviousData,
@@ -67,6 +67,7 @@ import { STATUS_CONFIG } from "@/constants/uploadStatus";
 import { formatFileSize } from "@/constants/fileTypes";
 import type { Column, UploadStatus } from "@/constants/apiTypes";
 import { copyToClipboard, downloadAsFile, rowsToCsv } from "@/lib/exportUtils";
+import { uuidv4 } from "@/lib/uuid";
 
 const POLL_INTERVAL_MS = 3_000;
 const SEARCH_DEBOUNCE_MS = 300;
@@ -988,21 +989,41 @@ function BatchNotes({ batch, currentUser = null }: { batch: BatchDetail; current
     enabled: open,
   });
 
+  // The Idempotency-Key of the note being written. Posting the same text again
+  // (e.g. after "Couldn't save the note" on a timeout) reuses the key, so the
+  // backend returns the note it may already have saved instead of a duplicate.
+  // Different text gets a new key; a successful post clears it.
+  const pendingNote = useRef<{ key: string; author: string; body: string } | null>(null);
+  const keyFor = (note: NewBatchNote): string => {
+    const p = pendingNote.current;
+    if (p && p.author === note.author && p.body === note.body) return p.key;
+    const key = uuidv4();
+    pendingNote.current = { key, ...note };
+    return key;
+  };
+
   const noteAuthor = (currentUser ?? author).trim();
-  const add = useNoteMutation(batch.batch_id, (note: NewBatchNote) => addBatchNote(batch.batch_id, note), () => {
-    setBody("");
-    if (!currentUser) {
-      try {
-        localStorage.setItem(NOTE_AUTHOR_KEY, noteAuthor);
-      } catch {
-        // Not remembering the name is fine.
+  const add = useNoteMutation(
+    batch.batch_id,
+    ({ note, key }: { note: NewBatchNote; key: string }) => addBatchNote(batch.batch_id, note, key),
+    () => {
+      pendingNote.current = null;
+      setBody("");
+      if (!currentUser) {
+        try {
+          localStorage.setItem(NOTE_AUTHOR_KEY, noteAuthor);
+        } catch {
+          // Not remembering the name is fine.
+        }
       }
-    }
-  });
+    },
+  );
 
   const canPost = !!noteAuthor && !!body.trim() && !add.isPending;
   const post = () => {
-    if (canPost) add.mutate({ author: noteAuthor, body: body.trim() });
+    if (!canPost) return;
+    const note = { author: noteAuthor, body: body.trim() };
+    add.mutate({ note, key: keyFor(note) });
   };
 
   return (
