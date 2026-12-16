@@ -157,8 +157,8 @@ BatchFilter = Literal["active", "attention", "completed"]   # "all" = parameter 
 
 class BatchSummary(BaseModel):
     batch_id: str
-    ingest_type: str                     # e.g. "pcap", "netflow"; also the Data page dataset type
     title: str | None                    # user-editable, nullable
+    bl: str | None                       # BL code, e.g. "b13" or "b6.3"; null when not set
     owner: str | None                    # who uploaded it
     created_at: datetime
     started_at: datetime | None          # null until the first file starts processing
@@ -201,8 +201,6 @@ class PipelineBranch(BaseModel):
 
 class BatchDetail(BatchSummary):
     run_id: str                          # the pipeline run for this batch (§6.5)
-    source: str | None                   # "Web upload", "API key · ci-nightly", …
-    parser: str | None                   # free text shown in Details, e.g. "pcap-parser 2.3.1"
     rows_written: int | None             # sum of file rows_written; null until started
     files: list[BatchFile]
     pipeline: list[PipelineBranch]       # [] if no pipeline (section is then hidden)
@@ -324,7 +322,7 @@ router = APIRouter(prefix="/batches", tags=["batches"])
 | `page` | int ≥ 1 | yes (always sent) | 1-based |
 | `pageSize` | int | yes (always sent) | UI offers 10 / 20 / 50, default 20. SHOULD cap at e.g. 100 |
 | `filter` | `active` \| `attention` \| `completed` | no | omitted = All tab. Never sent as `all` |
-| `q` | string | no | already trimmed; omitted when empty. Case-insensitive **substring** match on `batch_id`, `title`, `owner`, `ingest_type` (any of them) |
+| `q` | string | no | already trimmed; omitted when empty. Case-insensitive **substring** match on `batch_id`, `title`, `bl`, `owner` (any of them) |
 
 **Rules**
 - Sort **newest first** (`created_at DESC`). Pagination is applied **after** filter and search.
@@ -344,8 +342,8 @@ GET /batches?page=1&pageSize=20&filter=attention&q=edge
   "batches": [
     {
       "batch_id": "batch-0417",
-      "ingest_type": "pcap",
       "title": "Edge nodes overnight",
+      "bl": "b6.3",
       "owner": "alice",
       "created_at": "2026-11-10T07:12:00Z",
       "started_at": "2026-11-10T07:12:20Z",
@@ -388,7 +386,7 @@ def list_batches(
     if q:
         needle = q.lower()
         matches = [b for b in matches
-                   if any(needle in (v or "").lower() for v in (b.batch_id, b.title, b.owner, b.ingest_type))]
+                   if any(needle in (v or "").lower() for v in (b.batch_id, b.title, b.bl, b.owner))]
     matches.sort(key=lambda b: b.created_at, reverse=True)
 
     start = (page - 1) * page_size
@@ -414,8 +412,8 @@ def list_batches(
 {
   "batch_id": "batch-0417",
   "run_id": "run-0417",
-  "ingest_type": "pcap",
   "title": "Edge nodes overnight",
+  "bl": "b6.3",
   "owner": "alice",
   "created_at": "2026-11-10T07:12:00Z",
   "started_at": "2026-11-10T07:12:20Z",
@@ -423,8 +421,6 @@ def list_batches(
   "file_count": 13,
   "total_bytes": 2768240640,
   "file_counts": { "PARSED": 11, "FAILED": 2 },
-  "source": "API key · ci-nightly",
-  "parser": "pcap-parser 2.3.1",
   "rows_written": 14211520,
   "note_count": 1,
   "files": [
@@ -846,9 +842,9 @@ Several places on the Batches page navigate to the **Data page** with a ready-ma
 
 ### 8.1 URL format the frontend builds
 ```
-/data/{ingest_type}/{table}?sql=<url-encoded SQL>
+/data?sql=<url-encoded SQL>
 ```
-The Data page reads `sql`, runs it once, then removes it from the URL.
+The Data page reads `sql`, runs it once, then removes it from the URL. The query names its table, so the URL carries no dataset type.
 
 ### 8.2 Exact SQL the frontend generates
 
@@ -866,7 +862,7 @@ The Data page reads `sql`, runs it once, then removes it from the URL.
 - **Every pipeline table** (parser and analysis) MUST have a **`run_id`** column, or a **`batch_id`** column if its step uses `filter_by: "batch_id"`.
 - **Every parser table** MUST also have an **`iteration`** column.
 - **`POST /query`** body is `{"sql": "..."}`. The response is `{ "columns": Column[], "rows": [...], "row_count": int }`, the existing contract. It MUST handle these `SELECT … WHERE … = … [AND …]` queries. Large results SHOULD be capped or paged server-side; the editor has no `LIMIT` in these queries.
-- **Data page sidebar:** the URL includes `{ingest_type}`, and the Data page's sidebar loads `GET /datasets/{ingest_type}/tables`. Pipeline tables SHOULD be listed under the batch's `ingest_type` so the sidebar highlights them. The query still runs either way. See §12.
+- **Data page sidebar:** the link carries no dataset type, so the sidebar opens on its default dataset and doesn't highlight the pipeline table. The query runs regardless.
 
 ---
 
@@ -876,7 +872,8 @@ The Data page reads `sql`, runs it once, then removes it from the URL.
 - **Header:** "Batches", plus an **Upload batch** button that goes to `/ingest`.
 - **Filter tabs:** All, Active, Needs attention, Completed. Each tab's badge comes from `counts`, and is "–" until the first response arrives.
 - **Search box:** debounced by **300 ms**, sent as `q`. Typing resets to page 1.
-- **Columns:** Batch ID + ingest-type tag · Title · Owner · Progress · Status · Files · Created.
+- **Columns:** Batch ID · Title · BL · Owner · Progress · Status · Files · Created.
+  - **BL** is `bl` in monospace, or "—" when null.
   - **Progress** is a segmented bar from `file_counts` (parsed / processing / failed / queued / uploaded) with a summary like "11 parsed · 2 failed".
   - **Status** is the derived badge (§4.1).
   - **Files** is `file_count`.
@@ -917,7 +914,7 @@ Opening a row expands a panel with these parts, in this order:
 
    Every action that calls the backend re-fetches the batch and the list on success, and shows a toast. On failure, the toast shows the error's `message` (§1.6).
 
-2. **Details** card: Title, Owner, Batch ID, Ingest type, Source, Parser (free text), Created, Started, Finished, Duration (computed, "… so far" while running), Files (with "· N failed"), Total size, Rows written.
+2. **Details** card: Title, BL, Owner, Batch ID, Created, Started, Finished, Duration (computed, "… so far" while running), Files (with "· N failed"), Total size, Rows written.
 
 3. **Files** card: count badge and "N failed". A scrollable list, in the order sent. Each row shows a status square, filename, size and status badge. Expanding a row shows:
    - Job ID;
@@ -971,10 +968,11 @@ The system has **no users or profiles yet**. The contract is designed so that ad
 These need answers when the backend is built. The frontend works either way, but the behaviour differs.
 
 1. **Data rows on delete:** does `DELETE /batches/{id}` also delete the batch's rows in the parser and analysis tables (by `run_id`/`batch_id`)? The confirmation dialog currently promises only *"removes the batch and its N files."* If rows are deleted too, tell the frontend so the dialog text can be updated.
-2. **Which dataset pipeline tables belong to:** are analysis tables registered under the batch's `ingest_type` (so `/data/{ingest_type}/{table}` resolves in the Data page sidebar), or under a different dataset type? If different, add an optional `dataset` field to `PipelineStep`, which needs a small frontend change.
+2. ~~**Which dataset pipeline tables belong to.**~~ No longer applies: batches don't carry an ingest type, and data links open `/data?sql=…` without one (§8.1).
 3. **`run_id` after retry:** does a retry reuse the batch's `run_id`? If it creates a new run, the earlier rows (old `run_id`) and the new rows must still both be found by the links. Either keep one `run_id` per batch, or document what changes.
 4. **Owner today:** with no users, what goes in `owner`? (The uploader's typed name at ingest, an API-key name, or `null`?)
 5. **Title at upload:** titles can be edited here, but the ingest flow doesn't set one. Should `POST /ingest/{type}/batch` accept an optional `title`?
+6. **Where BL comes from:** the page only displays `bl` today. Should `POST /ingest/{type}/batch` accept an optional `bl`, and should `PATCH /batches/{id}` accept it alongside `title`? Values look like `b13` or `b6.3`; if they follow a fixed pattern (e.g. `^b\d+(\.\d+)?$`), validate it on the backend.
 
 ---
 
@@ -986,7 +984,8 @@ These need answers when the backend is built. The frontend works either way, but
 - [ ] UTC ISO-8601 timestamps; nullable fields sent as `null` (§1.3–1.4)
 
 **`GET /batches`**
-- [ ] `page`, `pageSize` (camelCase alias), `filter`, `q`
+- [ ] `page`, `pageSize` (camelCase alias), `filter`, `q` (matches `batch_id`, `title`, `bl`, `owner`)
+- [ ] `bl` on every summary; `null` when not set
 - [ ] Newest first; filter + search before paging
 - [ ] `total` (matches filter + q), `counts` (all four keys, ignore q/filter/paging), `has_active` (files **or** running steps)
 - [ ] Status and filter rules exactly as §4
@@ -1017,4 +1016,3 @@ These need answers when the backend is built. The frontend works either way, but
 - [ ] Every pipeline table has `run_id` (or `batch_id` when `filter_by: "batch_id"`)
 - [ ] Every parser table has `iteration`
 - [ ] `POST /query` runs the §8.2 queries (trailing `;`, quoted strings, unquoted ints)
-- [ ] Pipeline tables discoverable under `/datasets/{ingest_type}/tables` (or answer §12.2)

@@ -24,8 +24,9 @@ export type BatchFileCounts = Partial<Record<UploadStatus, number>>;
 
 export interface BatchSummary {
   batch_id: string;
-  ingest_type: string;
   title: string | null;
+  /** BL code, e.g. "b13" or "b6.3"; null when not set */
+  bl: string | null;
   owner: string | null;
   created_at: string;
   started_at: string | null;
@@ -75,9 +76,6 @@ export interface PipelineBranch {
 export interface BatchDetail extends BatchSummary {
   /** The pipeline run that processed this batch; pipeline tables are filtered by it by default */
   run_id: string;
-  /** Where the batch came from, e.g. "Web upload" or an API key name */
-  source: string | null;
-  parser: string | null;
   rows_written: number | null;
   files: BatchFile[];
   /** The pipeline submitted with this batch */
@@ -133,9 +131,9 @@ export function stepTarget(step: PipelineStep, batch: Pick<BatchDetail, "batch_i
   };
 }
 
-/** Data page URL that opens `table` and runs `sql` against it on arrival. */
-export function dataQueryPath(ingestType: string, table: string, sql: string): string {
-  return `/data/${ingestType}/${table}?${new URLSearchParams({ sql })}`;
+/** Data page URL that runs `sql` on arrival. The query names its own table. */
+export function dataQueryPath(sql: string): string {
+  return `/data?${new URLSearchParams({ sql })}`;
 }
 
 // ── Service API ───────────────────────────────────────────────
@@ -145,7 +143,7 @@ export interface ListBatchesParams {
   page?: number;
   pageSize?: number;
   filter?: BatchFilter;
-  /** Case-insensitive match on batch ID, title, owner and ingest type */
+  /** Case-insensitive match on batch ID, title, BL and owner */
   q?: string;
   signal?: AbortSignal;
 }

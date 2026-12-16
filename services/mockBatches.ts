@@ -54,14 +54,14 @@ interface SeedFile {
 
 interface SeedBatch {
   id: string;
-  type: string;
+  /** Key into PIPELINES; mock-only, not part of the API */
+  pipeline: string;
   title: string | null;
+  bl: string | null;
   owner: string | null;
   minutesAgo: number;
   /** Minutes from start to finish; omit for batches still running */
   durationMin?: number;
-  source: string;
-  parser: string;
   baseBytes: number;
   files: SeedFile[];
 }
@@ -84,23 +84,21 @@ function sameFiles(
 const SEEDS: SeedBatch[] = [
   {
     id: "batch-0419",
-    type: "netflow",
+    pipeline: "netflow",
     title: "Nov sensor sweep",
+    bl: "b13",
     owner: "alice",
     minutesAgo: 1,
-    source: "Web upload",
-    parser: "parquet-loader 1.4.0",
     baseBytes: 380 * MB,
     files: sameFiles(4, (n) => `flows_part-${pad(n, 4)}.parquet`, "QUEUED"),
   },
   {
     id: "batch-0418",
-    type: "pcap",
+    pipeline: "pcap",
     title: "DC East packet capture",
+    bl: "b6.3",
     owner: "bob",
     minutesAgo: 4,
-    source: "Web upload",
-    parser: "pcap-parser 2.3.1",
     baseBytes: 140 * MB,
     files: [
       ...sameFiles(12, (n) => `dc-east-${pad(n)}.pcap`),
@@ -111,13 +109,12 @@ const SEEDS: SeedBatch[] = [
   },
   {
     id: "batch-0417",
-    type: "pcap",
+    pipeline: "pcap",
     title: "Edge nodes overnight",
+    bl: "b6.3",
     owner: "alice",
     minutesAgo: 63,
     durationMin: 21,
-    source: "API key · ci-nightly",
-    parser: "pcap-parser 2.3.1",
     baseBytes: 160 * MB,
     files: [
       { filename: "edge-01.pcap", iteration: 0, status: "PARSED" },
@@ -147,25 +144,23 @@ const SEEDS: SeedBatch[] = [
   },
   {
     id: "batch-0416",
-    type: "project_b",
+    pipeline: "project_b",
     title: "Project B events Q4",
+    bl: "b9",
     owner: "charlie",
     minutesAgo: 190,
     durationMin: 3,
-    source: "Web upload",
-    parser: "csv-loader 1.9.0",
     baseBytes: 24 * MB,
     files: sameFiles(8, (n) => `events_${pad(n)}.csv`),
   },
   {
     id: "batch-0415",
-    type: "project_b",
+    pipeline: "project_b",
     title: null,
+    bl: null,
     owner: "bob",
     minutesAgo: 1_000,
     durationMin: 1,
-    source: "API key · siem-export",
-    parser: "json-loader 1.2.0",
     baseBytes: 12 * MB,
     files: sameFiles(
       6,
@@ -176,25 +171,23 @@ const SEEDS: SeedBatch[] = [
   },
   {
     id: "batch-0414",
-    type: "netflow",
+    pipeline: "netflow",
     title: "Core router export",
+    bl: "b13",
     owner: "diana",
     minutesAgo: 1_440,
     durationMin: 8,
-    source: "Web upload",
-    parser: "parquet-loader 1.4.0",
     baseBytes: 510 * MB,
     files: sameFiles(12, (n) => `core-router-${pad(n, 4)}.parquet`),
   },
   {
     id: "batch-0413",
-    type: "pcap",
+    pipeline: "pcap",
     title: "Branch office sweep",
+    bl: "b4.1",
     owner: "charlie",
     minutesAgo: 2_100,
     durationMin: 14,
-    source: "API key · ci-nightly",
-    parser: "pcap-parser 2.3.1",
     baseBytes: 95 * MB,
     files: [
       { filename: "branch-01.pcap", iteration: 0, status: "PARSED" },
@@ -215,61 +208,56 @@ const SEEDS: SeedBatch[] = [
   },
   {
     id: "batch-0412",
-    type: "project_b",
+    pipeline: "project_b",
     title: "Metrics backfill Oct",
+    bl: "b9",
     owner: "alice",
     minutesAgo: 2_880,
     durationMin: 5,
-    source: "Web upload",
-    parser: "csv-loader 1.9.0",
     baseBytes: 31 * MB,
     files: sameFiles(12, (n) => `metrics_oct_${pad(n)}.csv`),
   },
   {
     id: "batch-0411",
-    type: "netflow",
+    pipeline: "netflow",
     title: "WAN telemetry",
+    bl: "b6.3",
     owner: "bob",
     minutesAgo: 4_320,
     durationMin: 11,
-    source: "API key · siem-export",
-    parser: "parquet-loader 1.4.0",
     baseBytes: 220 * MB,
     files: sameFiles(8, (n) => `wan-${pad(n, 4)}.parquet`),
   },
   {
     id: "batch-0410",
-    type: "pcap",
+    pipeline: "pcap",
     title: "DMZ full capture",
+    bl: "b13",
     owner: "diana",
     minutesAgo: 5_760,
     durationMin: 30,
-    source: "Web upload",
-    parser: "pcap-parser 2.3.1",
     baseBytes: 480 * MB,
     files: sameFiles(16, (n) => `dmz-${pad(n)}.pcap`),
   },
   {
     id: "batch-0409",
-    type: "project_b",
+    pipeline: "project_b",
     title: "Alert correlation run",
+    bl: "b2",
     owner: "charlie",
     minutesAgo: 7_200,
     durationMin: 2,
-    source: "API key · ci-nightly",
-    parser: "json-loader 1.2.0",
     baseBytes: 8 * MB,
     files: sameFiles(4, (n) => `corr_${pad(n)}.json`),
   },
   {
     id: "batch-0408",
-    type: "netflow",
+    pipeline: "netflow",
     title: null,
+    bl: null,
     owner: "alice",
     minutesAgo: 8_640,
     durationMin: 7,
-    source: "Web upload",
-    parser: "parquet-loader 1.4.0",
     baseBytes: 290 * MB,
     files: [
       ...sameFiles(7, (n) => `flows_${pad(n, 4)}.parquet`),
@@ -285,37 +273,34 @@ const SEEDS: SeedBatch[] = [
   },
   {
     id: "batch-0407",
-    type: "pcap",
+    pipeline: "pcap",
     title: "Datacenter east spine",
+    bl: "b6.3",
     owner: "bob",
     minutesAgo: 10_080,
     durationMin: 18,
-    source: "API key · siem-export",
-    parser: "pcap-parser 2.3.1",
     baseBytes: 320 * MB,
     files: sameFiles(12, (n) => `spine-${pad(n)}.pcap`),
   },
   {
     id: "batch-0406",
-    type: "project_b",
+    pipeline: "project_b",
     title: "Sep events archive",
+    bl: "b9",
     owner: "diana",
     minutesAgo: 12_960,
     durationMin: 4,
-    source: "Web upload",
-    parser: "csv-loader 1.9.0",
     baseBytes: 19 * MB,
     files: sameFiles(8, (n) => `sep_events_${pad(n)}.csv`),
   },
   {
     id: "batch-0405",
-    type: "netflow",
+    pipeline: "netflow",
     title: "Peering point export",
+    bl: "b4.1",
     owner: "charlie",
     minutesAgo: 14_400,
     durationMin: 9,
-    source: "API key · ci-nightly",
-    parser: "parquet-loader 1.4.0",
     baseBytes: 410 * MB,
     files: [
       ...sameFiles(6, (n) => `peering-${pad(n, 4)}.parquet`),
@@ -333,13 +318,12 @@ const SEEDS: SeedBatch[] = [
   },
   {
     id: "batch-0404",
-    type: "pcap",
+    pipeline: "pcap",
     title: "Guest VLAN capture",
+    bl: "b13",
     owner: "alice",
     minutesAgo: 17_280,
     durationMin: 6,
-    source: "Web upload",
-    parser: "pcap-parser 2.3.1",
     baseBytes: 55 * MB,
     files: sameFiles(
       6,
@@ -350,37 +334,34 @@ const SEEDS: SeedBatch[] = [
   },
   {
     id: "batch-0403",
-    type: "project_b",
+    pipeline: "project_b",
     title: "Threat intel feed",
+    bl: "b2",
     owner: "bob",
     minutesAgo: 20_160,
     durationMin: 3,
-    source: "API key · siem-export",
-    parser: "json-loader 1.2.0",
     baseBytes: 14 * MB,
     files: sameFiles(8, (n) => `ti_feed_${pad(n)}.json`),
   },
   {
     id: "batch-0402",
-    type: "netflow",
+    pipeline: "netflow",
     title: "Aggregated daily flows",
+    bl: "b6.3",
     owner: "diana",
     minutesAgo: 22_320,
     durationMin: 12,
-    source: "Web upload",
-    parser: "parquet-loader 1.4.0",
     baseBytes: 650 * MB,
     files: sameFiles(16, (n) => `daily-${pad(n, 4)}.parquet`),
   },
   {
     id: "batch-0401",
-    type: "pcap",
+    pipeline: "pcap",
     title: "VPN gateway traffic",
+    bl: "b9",
     owner: "charlie",
     minutesAgo: 25_200,
     durationMin: 22,
-    source: "API key · ci-nightly",
-    parser: "pcap-parser 2.3.1",
     baseBytes: 175 * MB,
     files: [
       { filename: "vpn-gw-01.pcap", iteration: 0, status: "PARSED" },
@@ -409,49 +390,45 @@ const SEEDS: SeedBatch[] = [
   },
   {
     id: "batch-0400",
-    type: "project_b",
+    pipeline: "project_b",
     title: "Aug metrics baseline",
+    bl: "b4.1",
     owner: "alice",
     minutesAgo: 28_800,
     durationMin: 5,
-    source: "Web upload",
-    parser: "csv-loader 1.9.0",
     baseBytes: 27 * MB,
     files: sameFiles(6, (n) => `aug_metrics_${pad(n)}.csv`),
   },
   {
     id: "batch-0399",
-    type: "netflow",
+    pipeline: "netflow",
     title: "Spine switch telemetry",
+    bl: "b13",
     owner: "bob",
     minutesAgo: 32_400,
     durationMin: 10,
-    source: "API key · siem-export",
-    parser: "parquet-loader 1.4.0",
     baseBytes: 340 * MB,
     files: sameFiles(10, (n) => `spine-tel-${pad(n, 4)}.parquet`),
   },
   {
     id: "batch-0398",
-    type: "pcap",
+    pipeline: "pcap",
     title: "Egress firewall logs",
+    bl: null,
     owner: "diana",
     minutesAgo: 36_000,
     durationMin: 16,
-    source: "Web upload",
-    parser: "pcap-parser 2.3.1",
     baseBytes: 260 * MB,
     files: sameFiles(16, (n) => `egress-fw-${pad(n)}.pcap`),
   },
   {
     id: "batch-0397",
-    type: "project_b",
+    pipeline: "project_b",
     title: null,
+    bl: "b2",
     owner: "charlie",
     minutesAgo: 40_320,
     durationMin: 1,
-    source: "API key · ci-nightly",
-    parser: "json-loader 1.2.0",
     baseBytes: 5 * MB,
     files: sameFiles(
       6,
@@ -464,7 +441,7 @@ const SEEDS: SeedBatch[] = [
 
 // ── Pipelines ─────────────────────────────────────────────────
 
-/** Pipeline submitted per ingest type: parser → the analyses fed by its output. */
+/** Mock pipelines, keyed by SeedBatch.pipeline: parser → the analyses fed by its output. */
 const PIPELINES: Record<string, Record<string, string[]>> = {
   pcap: {
     PcapParser: ["ConnectionAnalysis", "DnsAnalysis", "HttpAnalysis"],
@@ -487,9 +464,12 @@ const GRAPHS: Record<string, string[]> = {
 /** Mock tables keyed by batch_id instead of the default run_id. */
 const BATCH_ID_TABLES = new Set(["TopTalkers", "Ja3Analysis"]);
 
+/** Which mock pipeline each batch ran, by batch_id. */
+const PIPELINE_OF_BATCH = new Map<string, string>();
+
 /** Step statuses follow the batch's files: parsers run with them, analyses run after. */
 function buildPipeline(batch: BatchDetail): PipelineBranch[] {
-  const template = PIPELINES[batch.ingest_type] ?? {};
+  const template = PIPELINES[PIPELINE_OF_BATCH.get(batch.batch_id) ?? ""] ?? {};
   const { files } = batch;
   const failed = files.filter((f) => f.status === "FAILED").length;
 
@@ -587,11 +567,12 @@ function buildBatch(seed: SeedBatch, now: number): BatchDetail {
     };
   });
 
+  PIPELINE_OF_BATCH.set(seed.id, seed.pipeline);
   const batch: BatchDetail = {
     batch_id: seed.id,
     run_id: `run-${seed.id.slice(-4)}`,
-    ingest_type: seed.type,
     title: seed.title,
+    bl: seed.bl,
     owner: seed.owner,
     created_at: new Date(created).toISOString(),
     started_at: iso(started),
@@ -599,8 +580,6 @@ function buildBatch(seed: SeedBatch, now: number): BatchDetail {
     file_count: 0,
     total_bytes: 0,
     file_counts: {},
-    source: seed.source,
-    parser: seed.parser,
     rows_written: null,
     files,
     pipeline: [],
@@ -657,8 +636,8 @@ function tick(): void {
 function toSummary(batch: BatchDetail): BatchSummary {
   return {
     batch_id: batch.batch_id,
-    ingest_type: batch.ingest_type,
     title: batch.title,
+    bl: batch.bl,
     owner: batch.owner,
     created_at: batch.created_at,
     started_at: batch.started_at,
@@ -694,7 +673,7 @@ export async function mockListBatches(
     (b, i) =>
       FILTER_MATCH[params.filter ?? "all"](statuses[i]!) &&
       (!q ||
-        [b.batch_id, b.title, b.owner, b.ingest_type].some((v) =>
+        [b.batch_id, b.title, b.bl, b.owner].some((v) =>
           v?.toLowerCase().includes(q),
         )),
   );

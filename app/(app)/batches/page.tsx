@@ -74,7 +74,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 
 // Shared by the column header and each batch row so they line up.
 const ROW_COLUMNS =
-  "md:grid md:grid-cols-[1rem_minmax(0,12rem)_minmax(0,10rem)_minmax(0,8rem)_minmax(0,1fr)_10rem_4rem_6rem]";
+  "md:grid md:grid-cols-[1rem_minmax(0,9rem)_minmax(0,10rem)_minmax(0,5rem)_minmax(0,8rem)_minmax(0,1fr)_10rem_4rem_6rem]";
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50];
 const DEFAULT_PAGE_SIZE = 20;
@@ -558,11 +558,9 @@ function BatchDetails({ batch }: { batch: BatchDetail }) {
       <h3 className="mb-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Details</h3>
       <dl className="divide-y divide-zinc-100 text-sm dark:divide-zinc-800/60">
         <DetailRow label="Title">{batch.title ?? "—"}</DetailRow>
+        <DetailRow label="BL" mono>{batch.bl ?? "—"}</DetailRow>
         <DetailRow label="Owner">{batch.owner ?? "—"}</DetailRow>
         <DetailRow label="Batch ID" mono>{batch.batch_id}</DetailRow>
-        <DetailRow label="Ingest type" mono>{batch.ingest_type}</DetailRow>
-        <DetailRow label="Source">{batch.source ?? "—"}</DetailRow>
-        <DetailRow label="Parser" mono>{batch.parser ?? "—"}</DetailRow>
         <DetailRow label="Created">{formatDateTime(batch.created_at)}</DetailRow>
         <DetailRow label="Started">{formatDateTime(batch.started_at)}</DetailRow>
         <DetailRow label="Finished">{formatDateTime(batch.finished_at)}</DetailRow>
@@ -590,7 +588,6 @@ function FileRow({
   file,
   batchId,
   runId,
-  ingestType,
   parsers,
   isOpen,
   onToggle,
@@ -598,7 +595,6 @@ function FileRow({
   file: BatchFile;
   batchId: string;
   runId: string;
-  ingestType: string;
   /** Parser steps of the batch's pipeline; their tables are the ones with an iteration column */
   parsers: PipelineStep[];
   isOpen: boolean;
@@ -669,7 +665,7 @@ function FileRow({
                 return (
                   <Link
                     key={parser.name}
-                    to={dataQueryPath(ingestType, table, sql)}
+                    to={dataQueryPath(sql)}
                     className="font-mono font-medium text-blue-600 hover:underline dark:text-blue-400"
                   >
                     {parser.name}
@@ -719,7 +715,6 @@ function BatchFiles({ batch }: { batch: BatchDetail }) {
             file={file}
             batchId={batch.batch_id}
             runId={batch.run_id}
-            ingestType={batch.ingest_type}
             parsers={batch.pipeline.map((branch) => branch.parser)}
             isOpen={expanded.has(file.job_id)}
             onToggle={() => toggle(file.job_id)}
@@ -784,11 +779,7 @@ function PipelineNode({ step, batch }: { step: PipelineStep; batch: BatchDetail 
 
   return (
     <Link
-      to={dataQueryPath(
-        batch.ingest_type,
-        table,
-        rowsWhereSql(table, { [filter.column]: filter.value }),
-      )}
+      to={dataQueryPath(rowsWhereSql(table, { [filter.column]: filter.value }))}
       title={`${label} · ${table} where ${filter.column} = ${filter.value}`}
       className="inline-flex items-center gap-2 rounded-md border px-3 py-1.5 font-mono text-xs transition-colors duration-150 border-zinc-200 bg-white text-zinc-700 hover:border-blue-400 hover:text-blue-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-blue-500 dark:hover:text-blue-400"
     >
@@ -1184,16 +1175,14 @@ function BatchRow({
           size={16}
           className={`shrink-0 text-zinc-400 transition-transform duration-150 dark:text-zinc-500 ${isOpen ? "rotate-90" : ""}`}
         />
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-mono text-sm font-medium text-zinc-900 dark:text-zinc-100">
-            {batch.batch_id}
-          </span>
-          <span className="shrink-0 rounded px-1.5 py-0.5 text-xs font-medium bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-            {batch.ingest_type}
-          </span>
+        <span className="min-w-0 truncate font-mono text-sm font-medium text-zinc-900 dark:text-zinc-100">
+          {batch.batch_id}
         </span>
         <span className="hidden min-w-0 truncate md:block text-sm text-zinc-700 dark:text-zinc-300">
           {batch.title ?? <span className="text-zinc-400 dark:text-zinc-600">—</span>}
+        </span>
+        <span className="hidden min-w-0 truncate md:block font-mono text-sm text-zinc-700 dark:text-zinc-300">
+          {batch.bl ?? <span className="text-zinc-400 dark:text-zinc-600">—</span>}
         </span>
         <span className="hidden min-w-0 truncate md:block text-sm text-zinc-500 dark:text-zinc-400">
           {batch.owner ?? "—"}
@@ -1374,6 +1363,7 @@ export default function BatchesPage() {
           <span />
           <span>Batch</span>
           <span>Title</span>
+          <span>BL</span>
           <span>Owner</span>
           <span>Progress</span>
           <span>Status</span>

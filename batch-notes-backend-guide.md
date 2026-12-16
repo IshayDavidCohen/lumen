@@ -208,8 +208,6 @@ This endpoint already exists on the batches router (contract §5.2). The only ch
 ```python
 class BatchDetail(BatchSummary):
     run_id: str
-    source: str | None
-    parser: str | None
     rows_written: int | None
     files: list[BatchFile]
     pipeline: list[PipelineBranch]
