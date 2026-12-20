@@ -28,6 +28,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from app.broker import Broker, PublishFailed
+from app.config import backoff
 
 log = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ class OutboxPublisher:
         return published
 
     async def _retry_later(self, conn: AsyncConnection, event: dict, error: str) -> None:
-        delay = min(self._backoff_max_s, self._backoff_initial_s * 2 ** event["attempts"])
+        delay = backoff(event["attempts"], self._backoff_initial_s, self._backoff_max_s)
         log.warning("event %s not published (%s); retrying in %.1f s", event["message_id"], error, delay)
         await conn.execute(
             "UPDATE synthetic_outbox.events SET attempts = attempts + 1, last_error = %s, "
@@ -79,7 +80,7 @@ class OutboxPublisher:
                 failures = 0
             except (OperationalError, PoolTimeout) as exc:
                 failures += 1
-                delay = min(self._backoff_max_s, self._backoff_initial_s * 2 ** failures)
+                delay = backoff(failures, self._backoff_initial_s, self._backoff_max_s)
                 log.warning("outbox database unavailable (%s); retrying in %.1f s", type(exc).__name__, delay)
                 await asyncio.sleep(delay)
                 continue

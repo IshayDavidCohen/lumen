@@ -25,7 +25,7 @@ from pydantic import ValidationError
 from . import prompt
 from .catalog import Catalog
 from .charts import ChartRejected, bind
-from .config import Settings
+from .config import Settings, backoff
 from .db import Database
 from .authz import BatchAuthorizer
 from .etl_access import Scope, ScopeError, relation_types, resolve_scope
@@ -34,7 +34,7 @@ from .model import ModelProvider, ProviderError
 from .schemas import Content
 from .protocol import ALLOWED_ACTIONS, Artifact, ExecuteSql, FinalAnswer, ModelFigure, QueryAndPlot, parse_action
 from .sql_guard import SqlRejected, check_sql
-from .store import UNAVAILABLE, Job, Store
+from .store import UNAVAILABLE, Job, Outcome, Store
 
 log = logging.getLogger(__name__)
 
@@ -107,32 +107,35 @@ class Orchestrator:
         self._catalog = catalog
         self._settings = settings
 
-    async def run(self, job: Job) -> None:
+    async def run(self, job: Job) -> Outcome:
         """Runs to a terminal state, unless ownership is lost. Every write is fenced
         (store.py), so after a cancellation or an expired lease nothing is written.
-        CancelledError propagates (the worker's monitor, or a shutdown)."""
+        Any unexpected error, including before the first stage update, fails the
+        execution now rather than leaving it to the sweep. CancelledError
+        propagates (the worker's monitor, or a shutdown)."""
         try:
             async with asyncio.timeout(self._settings.execution_deadline_s):
+                if not await self._store.set_stage(job, STAGES[job.mode]):
+                    raise Lost
                 content, trace = await self._investigate(job)
         except Lost:
             log.info("execution %s: no longer owned, stopping", job.execution_id)
-            return
+            return Outcome.LOST
         except TimeoutError:
-            outcome = ("failed", f"Timed out after {self._settings.execution_deadline_s} s. "
-                       "Coverage is incomplete; try a narrower question.")
+            error = (f"Timed out after {self._settings.execution_deadline_s} s. "
+                     "Coverage is incomplete; try a narrower question.")
         except (Failed, ProviderError, ScopeError) as exc:
-            outcome = ("failed", str(exc))
+            error = str(exc)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("execution %s failed", job.execution_id)
-            outcome = ("failed", "Something went wrong while preparing the reply.")
+            error = "Something went wrong while preparing the reply."
         else:
-            await self._persist(job, "completed", lambda: self._store.complete(job, content, trace))
-            return
-        await self._persist(job, "failed", lambda: self._store.fail(job, outcome[1]))
+            return await self._persist(job, "completed", lambda: self._store.complete(job, content, trace))
+        return await self._persist(job, "failed", lambda: self._store.fail(job, error))
 
-    async def _persist(self, job: Job, status: str, write: Callable[[], Awaitable[bool]]) -> bool:
+    async def _persist(self, job: Job, status: str, write: Callable[[], Awaitable[bool]]) -> Outcome:
         """The terminal write, retried with backoff on transient database errors
         (up to persist_attempts) without repeating any inference: the response is
         already computed. Each attempt is fenced, so it lands only while this
@@ -142,19 +145,19 @@ class Orchestrator:
         for attempt in range(s.persist_attempts):
             try:
                 if await write():
-                    return True
+                    return Outcome.SAVED
                 # Fenced out, or an earlier attempt committed after all.
-                return await self._store.written(job, status)
+                return Outcome.SAVED if await self._store.written(job, status) else Outcome.LOST
             except UNAVAILABLE as exc:
                 if attempt + 1 == s.persist_attempts:
                     log.error("execution %s: result not saved after %d attempts (%s); the sweep will fail it",
                               job.execution_id, s.persist_attempts, type(exc).__name__)
-                    return False
-                delay = min(s.retry_backoff_max_s, s.retry_backoff_initial_s * 2 ** attempt)
+                    break
+                delay = backoff(attempt, s.retry_backoff_initial_s, s.retry_backoff_max_s)
                 log.warning("execution %s: saving the result failed (%s); retrying in %.1f s",
                             job.execution_id, type(exc).__name__, delay)
                 await asyncio.sleep(delay)
-        return False
+        return Outcome.UNSAVED
 
     async def _check(self, job: Job) -> None:
         """Between analytical operations: stop if cancelled or the lease is gone."""
@@ -176,8 +179,6 @@ class Orchestrator:
         turns = await self._store.history(job)
         context = prompt.build_context(job.mode, job.request, scope, turns, run.sql_left, run.calls_left)
         run.messages = prompt.initial_messages(context)
-        if not await self._store.set_stage(job, STAGES[job.mode]):
-            raise Lost
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._settings.execution_deadline_s
 

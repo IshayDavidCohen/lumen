@@ -17,6 +17,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 from psycopg import AsyncConnection, OperationalError, errors
@@ -57,6 +58,14 @@ class Conflict(Exception):
 
 class Invalid(Exception):
     pass
+
+
+class Outcome(Enum):
+    """How a claimed execution ended, for the worker's acknowledgement."""
+
+    SAVED = "saved"  # this claim's terminal state committed
+    LOST = "lost"  # cancelled, expired or swept: the state is someone else's
+    UNSAVED = "unsaved"  # the result could not be saved; the sweep will fail it
 
 
 @dataclass(frozen=True)

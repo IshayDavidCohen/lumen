@@ -13,7 +13,7 @@ from pydantic import SecretStr
 
 from app import broker as broker_module
 from app.broker import execution_body
-from app.store import LEASE_ERROR, UNDELIVERABLE_ERROR, Job
+from app.store import LEASE_ERROR, UNDELIVERABLE_ERROR, Job, Outcome
 from tests.conftest import AMQP_URL
 from tests.conftest import needs_stack
 from tests.stack import Stack, stack
@@ -78,7 +78,7 @@ async def test_worker_crash_after_persistence_before_ack(dsns, admin):
     async with stack(dsns) as s:
         persisted = asyncio.Event()
 
-        async def hang(_: str) -> None:
+        async def hang(_: str, __) -> None:
             persisted.set()
             await asyncio.sleep(3600)
 
@@ -399,7 +399,9 @@ def wrap_complete(s: Stack, wrapper):
 
 
 async def test_a_real_database_outage_while_saving_the_result_is_retried(dsns, outage):
-    async with stack(dsns, worker=False, lease_s=10, **FAST_RETRY) as s:
+    # A retry window (about 4 s) comfortably longer than the 1 s outage plus the pool's reconnect.
+    async with stack(dsns, worker=False, lease_s=10, persist_attempts=10,
+                     **{**FAST_RETRY, "retry_backoff_max_s": 0.5}) as s:
         await s.start_worker(**outage.settings)
 
         async def first_during_outage(n, real, *args):
@@ -485,3 +487,86 @@ async def test_save_retries_are_bounded_then_the_sweep_fails_it(dsns):
         eid = (await s.api.submit(cid, GRAPH)).json()["execution_id"]
         assert (await s.api.wait(eid)) == {"execution_id": eid, "status": "failed", "error": LEASE_ERROR}
         assert len(calls) == 3 and s.calls() == 1
+
+
+
+# ── Malformed deliveries and explicit outcomes ──
+
+async def test_malformed_messages_are_dead_lettered_once_and_discarded(dsns, monkeypatch):
+    from tests.test_protocol import MALFORMED
+
+    drops = []
+    original = broker_module.Delivery.drop
+
+    async def counting_drop(self):
+        drops.append(self.body)
+        await original(self)
+
+    monkeypatch.setattr(broker_module.Delivery, "drop", counting_drop)
+    async with stack(dsns) as s:
+        publisher = s.broker()
+        for i, body in enumerate(MALFORMED):
+            await publisher.publish(s.settings.rabbitmq_exchange, s.settings.rabbitmq_queue, body, f"bad-{i}")
+        await publisher.close()
+        cid = await s.api.conversation()
+        assert (await s.api.ask(cid, GRAPH))["status"] == "completed"  # the next valid delivery runs
+        await asyncio.sleep(0.5)
+        assert sorted(drops) == sorted(MALFORMED)  # each dead-lettered exactly once
+        await s.stop_worker(crash=True)
+        assert await ready_messages(s) == 0
+        assert await ready_messages(s, s.settings.rabbitmq_queue + ".dead") == 0  # discarded
+
+
+def record_outcomes(s: Stack, name: str = "w1") -> list:
+    outcomes = []
+
+    async def record(_: str, outcome) -> None:
+        outcomes.append(outcome)
+
+    s.workers[name][0].before_ack = record
+    return outcomes
+
+
+async def test_outcomes_saved_and_lost(dsns):
+    async with stack(dsns) as s:
+        outcomes = record_outcomes(s)
+        cid = await s.api.conversation()
+        await s.api.ask(cid, GRAPH)
+        _, eid = await running_execution(s, "#slow")
+        await s.api.cancel(eid)
+        for _ in range(30):
+            if len(outcomes) == 2:
+                break
+            await asyncio.sleep(0.1)
+        assert outcomes == [Outcome.SAVED, Outcome.LOST]
+
+
+async def test_an_exception_before_the_stage_update_fails_the_execution_at_once(dsns):
+    async with stack(dsns, sweep_interval_s=3600) as s:
+        outcomes = record_outcomes(s)
+        store = s.workers["w1"][0]._store
+
+        async def broken(job, stage):
+            raise RuntimeError("bug")
+
+        store.set_stage = broken
+        cid = await s.api.conversation()
+        result = await s.api.ask(cid, GRAPH)
+        assert result == {"execution_id": result["execution_id"], "status": "failed",
+                          "error": "Something went wrong while preparing the reply."}  # no sweep needed
+        assert s.calls() == 0 and outcomes == [Outcome.SAVED]
+
+
+async def test_exhausted_save_retries_are_unsaved_and_left_to_the_sweep(dsns):
+    async with stack(dsns, lease_s=1.5, lease_renew_s=0.3, sweep_interval_s=0.3, persist_attempts=2,
+                     retry_backoff_initial_s=0.1, retry_backoff_max_s=0.1) as s:
+        outcomes = record_outcomes(s)
+
+        async def always_fails(n, real, *args):
+            raise psycopg.OperationalError("connection lost")
+
+        wrap_complete(s, always_fails)
+        cid = await s.api.conversation()
+        eid = (await s.api.submit(cid, GRAPH)).json()["execution_id"]
+        assert (await s.api.wait(eid))["error"] == LEASE_ERROR
+        assert outcomes == [Outcome.UNSAVED] and s.calls() == 1  # acked; inference not repeated

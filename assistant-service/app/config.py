@@ -117,6 +117,12 @@ class Settings(BaseSettings):
     title_max_chars: int = Field(80, gt=0)
 
 
+def backoff(attempt: int, initial_s: float, max_s: float) -> float:
+    """Capped exponential backoff. The exponent is bounded first, so a long
+    outage cannot overflow the float."""
+    return min(max_s, initial_s * 2 ** min(attempt, 30))
+
+
 @lru_cache
 def get_settings() -> Settings:
     return Settings()

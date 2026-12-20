@@ -43,12 +43,19 @@ def execution_body(execution_id: str) -> bytes:
 
 
 def parse_execution(body: bytes) -> str:
-    """The execution id from a message body. ValueError if malformed."""
+    """The execution id from a message body: a JSON object whose execution_id is
+    a UUID string. ValueError for anything else."""
     try:
         payload = json.loads(body)
-        return str(uuid.UUID(payload["execution_id"]))
-    except (ValueError, TypeError, KeyError) as exc:
-        raise ValueError("malformed execution message") from exc
+    except ValueError as exc:
+        raise ValueError("malformed execution message: not JSON") from exc
+    value = payload.get("execution_id") if isinstance(payload, dict) else None
+    if not isinstance(value, str):
+        raise ValueError("malformed execution message: execution_id must be a string")
+    try:
+        return str(uuid.UUID(value))
+    except ValueError as exc:
+        raise ValueError("malformed execution message: execution_id is not a UUID") from exc
 
 
 @dataclass

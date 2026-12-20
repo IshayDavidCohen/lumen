@@ -71,3 +71,31 @@ def test_limits_are_configurable_from_the_environment(monkeypatch):
     s = Settings()
     assert s.query_timeout_ms == 5000
     assert s.sql_budget["analyze"] == 4
+
+
+# ── Execution messages and retry arithmetic ──
+
+MALFORMED = [b"null", b"5", b"[]", b'"x"', b"{}", b'{"execution_id": null}', b'{"execution_id": 5}',
+             b'{"execution_id": ["a"]}', b'{"execution_id": "not-a-uuid"}', b"not json"]
+
+
+@pytest.mark.parametrize("body", MALFORMED)
+def test_malformed_execution_messages_raise_value_error(body):
+    from app.broker import parse_execution
+
+    with pytest.raises(ValueError):
+        parse_execution(body)
+
+
+def test_valid_execution_message():
+    from app.broker import parse_execution
+
+    assert parse_execution(b'{"execution_id": "6F9619FF-8B86-D011-B42D-00CF4FC964FF"}') == \
+        "6f9619ff-8b86-d011-b42d-00cf4fc964ff"
+
+
+def test_backoff_never_overflows():
+    from app.config import backoff
+
+    assert backoff(0, 0.5, 30) == 0.5 and backoff(3, 0.5, 30) == 4
+    assert backoff(10_000, 0.5, 30) == 30  # the exponent is bounded before multiplying

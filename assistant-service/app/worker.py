@@ -44,12 +44,12 @@ from typing import TypeVar
 from .authz import make_authorizer
 from .broker import Broker, Delivery, parse_execution
 from .catalog import load_catalog
-from .config import Settings, get_settings
+from .config import Settings, backoff, get_settings
 from .db import Database, open_worker_database
 from .executor import Executor
 from .model import ModelProvider, make_provider
-from .orchestrator import STAGES, Orchestrator
-from .store import LEASE_ERROR, UNAVAILABLE, Job, Store
+from .orchestrator import Orchestrator
+from .store import LEASE_ERROR, UNAVAILABLE, Job, Outcome, Store
 
 log = logging.getLogger(__name__)
 
@@ -68,8 +68,8 @@ class Worker:
         self._loops: list[asyncio.Task] = []
         self._handlers: set[asyncio.Task] = set()
         self._running: dict[str, Job] = {}
-        # Tests: awaited after an execution's terminal write, before its ack.
-        self.before_ack: Callable[[str], Awaitable[None]] | None = None
+        # Tests: awaited with the outcome after an execution ends, before its ack.
+        self.before_ack: Callable[[str, Outcome], Awaitable[None]] | None = None
 
     # ── Lifecycle ──
 
@@ -150,23 +150,32 @@ class Worker:
             await asyncio.sleep(self._backoff(delivery.delivery_count))  # no hot requeue loop
             await self._settle(delivery.retry)
             return
-        if isinstance(outcome, Job):
-            log.info("claimed %s", execution_id)
-            await self._execute(outcome)
-            if self.before_ack is not None:
-                await self.before_ack(execution_id)
-        else:
+        if not isinstance(outcome, Job):
+            # Nothing to run: finished, cancelled, deleted, a duplicate of a live
+            # claim, or just failed for an expired lease. The message is spent.
             log.info("%s: %s, acknowledging without running", execution_id, outcome)
+            await self._settle(delivery.ack)
+            return
+        log.info("claimed %s", execution_id)
+        result = await self._execute(outcome)
+        match result:
+            case Outcome.SAVED | Outcome.LOST:
+                pass  # committed, or the state now belongs to the API or the sweep
+            case Outcome.UNSAVED:
+                # The one exception to "ack after the terminal commit": a redelivery
+                # could only ack again (the execution is running under a lease), and
+                # inference is never repeated to recover a write. The sweep fails it.
+                log.warning("%s: result not saved; acknowledging, the sweep will fail it", execution_id)
+        if self.before_ack is not None:
+            await self.before_ack(execution_id, result)
         await self._settle(delivery.ack)
 
-    async def _execute(self, job: Job) -> None:
+    async def _execute(self, job: Job) -> Outcome:
         self._running[job.execution_id] = job
-        run = asyncio.create_task(self._run(job), name=f"execution-{job.execution_id}")
+        run = asyncio.create_task(self._orchestrator.run(job), name=f"execution-{job.execution_id}")
         monitor = asyncio.create_task(self._monitor(job, run), name=f"monitor-{job.execution_id}")
         try:
             await asyncio.wait({run})
-            if not run.cancelled() and run.exception() is not None:
-                log.error("execution %s crashed", job.execution_id, exc_info=run.exception())
         except asyncio.CancelledError:
             run.cancel()  # shutdown or crash: no ack
             raise
@@ -174,10 +183,12 @@ class Worker:
             monitor.cancel()
             await asyncio.gather(run, monitor, return_exceptions=True)
             self._running.pop(job.execution_id, None)
-
-    async def _run(self, job: Job) -> None:
-        if await self._store.set_stage(job, STAGES[job.mode]):
-            await self._orchestrator.run(job)
+        if run.cancelled():
+            return Outcome.LOST  # the monitor stopped it: cancelled, swept or lease lost
+        if run.exception() is not None:
+            log.error("execution %s crashed", job.execution_id, exc_info=run.exception())
+            return Outcome.UNSAVED
+        return run.result()
 
     async def _monitor(self, job: Job, run: asyncio.Task) -> None:
         """Cancellation and lease renewal while the execution runs."""
@@ -236,8 +247,7 @@ class Worker:
     # ── Helpers ──
 
     def _backoff(self, attempt: int) -> float:
-        s = self._settings
-        return min(s.retry_backoff_max_s, s.retry_backoff_initial_s * 2 ** attempt)
+        return backoff(attempt, self._settings.retry_backoff_initial_s, self._settings.retry_backoff_max_s)
 
     async def _retrying(self, op: Callable[[], Awaitable[T]], hold_s: float | None) -> T:
         """op, retried with capped exponential backoff while the database is
