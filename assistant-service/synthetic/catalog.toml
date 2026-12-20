@@ -1,0 +1,33 @@
+# Approved relations for the synthetic ETL tables (synthetic/etl.sql).
+#
+# This file is the single source of truth for what generated SQL may read:
+#   - python -m app.migrate generates one restricted view per relation in
+#     assistant_scope, exposing batch_id plus the columns listed here;
+#   - the SQL guard allows only these relation names;
+#   - the prompt describes these relations, columns, units and grouping keys.
+# Column types are read from the database, not repeated here.
+#
+# A deployment supplies its own catalog (ASSISTANT_CATALOG_PATH) naming the
+# real on-prem tables. The relation name must match analysis_metadata.analysis.
+
+[relations.analysis_a]
+source = "etl.analysis_a"
+description = "Latency samples, several per iteration."
+grouping = ["iteration"]
+# Rows belong to a batch through its run_id.
+filter = { column = "run_id", by = "run_id" }
+
+[relations.analysis_a.columns]
+iteration = { description = "Zero-based iteration (file group within the batch)." }
+latency_ms = { unit = "ms", description = "Measured latency of one sample." }
+
+[relations.analysis_b]
+source = "etl.analysis_b"
+description = "Packet loss per iteration."
+grouping = ["iteration"]
+# Rows belong to a batch through batch_id directly.
+filter = { column = "batch_id", by = "batch_id" }
+
+[relations.analysis_b.columns]
+iteration = { description = "Zero-based iteration (file group within the batch)." }
+loss_pct = { unit = "%", description = "Share of packets lost in the iteration." }

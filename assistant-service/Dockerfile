@@ -26,6 +26,10 @@ CMD ["pytest"]
 
 FROM base AS runtime
 COPY app ./app
+# Migrations and the default (synthetic) catalog. A deployment mounts its own
+# catalog and sets ASSISTANT_CATALOG_PATH. The synthetic seed SQL is not copied.
+COPY deploy ./deploy
+COPY synthetic/catalog.toml ./synthetic/catalog.toml
 RUN useradd --system --uid 10001 assistant
 USER assistant
 EXPOSE 8100

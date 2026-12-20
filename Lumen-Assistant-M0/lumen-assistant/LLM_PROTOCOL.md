@@ -1,4 +1,4 @@
-# Model protocol · v2
+# Model protocol · v2.1
 
 The provider receives a prompt and returns text. A scripted adapter simulates that interface locally. The orchestrator validates exactly one JSON object per response against a strict Pydantic union keyed by action. Reject unknown fields and free-form wrappers. Only the service executes SQL.
 
@@ -22,7 +22,7 @@ This synthetic relation is already restricted to the selected run. Send the mode
 
 A preview can be smaller than the stored result. Mark partial previews explicitly. Use null for unknown total count. Never infer population statistics from a truncated preview. Ask for a SQL aggregate instead.
 
-**query_and_plot** combines one query and one figure in a single model response. Bind against this query's result and finish. No generated statistical claims before seeing the result.
+**query_and_plot** combines one query and one figure in a single model response. Bind against this query's result and finish. No generated statistical claims before seeing the result: the reply text is empty, and the service writes the chart note from the parsed SQL (aggregates, grouping, relations, filter). If only the figure was invalid, the model may resend the same SQL with a corrected figure; the service rebinds the stored result instead of running the query again.
 
 ```json
 {"action":"query_and_plot","sql":"SELECT iteration, AVG(latency_ms) AS mean_ms FROM analysis_a GROUP BY iteration ORDER BY iteration","figure":{"data":[{"type":"bar","x":"$iteration","y":"$mean_ms"}],"layout":{"title":{"text":"Mean latency by iteration (ms)"}}}}
@@ -50,10 +50,20 @@ To ask the user for information, finish with `final_answer` and add `options`. T
 
 Every mode may answer with `options`. Budgets and the other limits are configurable. Their defaults live in `assistant-service/app/config.py`.
 
-Graph should produce a figure or a clear explanation. Analyze can attach multiple figures. During initial development support scatter, line via scatter mode, and bar. Resolve x and y bindings only against the named result. Validate column names, compatible lengths and types. Reject literal measurement arrays from the model, foreign result IDs, unsupported fields and external resources. Emit ordinary Plotly arrays to React. Use a service-controlled chart configuration.
+Graph should produce a figure or a clear explanation. Analyze can attach multiple figures. During initial development support scatter, line via scatter mode, and bar. Resolve x and y bindings only against the named result. An optional `group` binding splits the rows into one trace per distinct value, named by that value, so one figure can compare batches:
+
+```json
+{"data":[{"type":"bar","x":"$iteration","y":"$mean_ms","group":"$batch_id"}],"layout":{"title":{"text":"Mean latency by iteration (ms)"},"barmode":"group"}}
+```
+
+Supported trace fields: `type`, `x`, `y`, `group`, `name` (not with `group`), `mode` (scatter), `orientation` (bar). Layout fields: `title`, `xaxis` and `yaxis` (`title`, `type`), `barmode`, `showlegend`. Several bar traces default to `barmode: group`. Validate column names, compatible lengths and types. Reject literal measurement arrays from the model, foreign result IDs, unsupported fields and external resources. Emit ordinary Plotly arrays to React. Use a service-controlled chart configuration.
 
 Keep chart data separate from the model preview. If a full chart exceeds its own limit, request aggregation or a narrower range. Never silently plot the first page. Record the source batch IDs and a short transformation note.
 
 ## Failure handling
 
-Enforce a total deadline and model-call cap as well as SQL limits. Count rejected attempts. Permit at most two format repairs per execution. Give sanitized feedback for syntax errors, reject unauthorized queries, and stop repeated requests that make no progress. A timeout or exhausted budget must disclose incomplete coverage. Never run partial JSON. Check cancellation before calls and before persisting results.
+Enforce a total deadline and model-call cap as well as SQL limits. Count rejected attempts. Permit at most two format repairs per execution. Give sanitized feedback for syntax errors, reject unauthorized queries, and stop repeated requests that make no progress. Never run partial JSON. Check cancellation before calls and before persisting results.
+
+The last model call is reserved. When the SQL or model-call budget runs out, or two steps in a row make no progress, the service asks once for a `final_answer` that summarizes only the evidence observed so far, and appends a statement that the answer is incomplete. A timeout fails the execution and says coverage is incomplete.
+
+The service discloses missing coverage itself, whatever the model wrote, in Graph and Analyze. It covers the analyses relevant to the investigation: every approved analysis a query referenced, including a query that failed or returned nothing, and every approved analysis the request names. Each one not available for every selected batch is listed after the answer (for example "Coverage: analysis_b is missing for batch-0420."). A chart note lists the gaps of the analyses its own query read.

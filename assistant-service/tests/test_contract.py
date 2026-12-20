@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import TypeAdapter, ValidationError
 
 from app import schemas
+from app.config import Settings
 from app.main import create_app
 
 REPO = Path(__file__).resolve().parents[2]
@@ -166,13 +167,13 @@ def test_service_documents_the_contract_schemas():
 
 @pytest.fixture
 def client() -> TestClient:
-    return TestClient(create_app())
+    return TestClient(create_app(Settings()))  # no database: routes validate, then answer 503
 
 
 def test_both_synthetic_users_are_accepted(client: TestClient):
     for user in ("synthetic-user-1", "synthetic-user-2"):
         response = client.get("/assistant/conversations", headers={"X-Lumen-Dev-User": user})
-        assert response.status_code == 501  # authenticated, then not implemented until M2
+        assert response.status_code == 503  # authenticated, then no storage configured in this test
 
 
 def test_unknown_user_is_rejected_with_lumen_error(client: TestClient):
@@ -207,7 +208,7 @@ def test_missing_or_malformed_idempotency_key_is_a_422(client: TestClient, key):
 
 
 def test_valid_submit_reaches_the_handler(client: TestClient):
-    assert submit(client, graph_body(), str(uuid4())).status_code == 501  # until M2
+    assert submit(client, graph_body(), str(uuid4())).status_code == 503  # no storage configured in this test
 
 
 @pytest.mark.parametrize("change", [{"batch_ids": []}, {"content": "   "}])

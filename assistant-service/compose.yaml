@@ -1,0 +1,42 @@
+# Local development only: synthetic PostgreSQL 17, migrations, and the service
+# with the scripted model. All credentials here are local placeholders.
+#
+#   docker compose -f assistant-service/compose.yaml up --build
+#
+# Then run Lumen with VITE_ASSISTANT_MOCK=false VITE_ASSISTANT_BASE_URL=http://localhost:8100
+name: lumen-assistant
+
+x-dev-password: &password ${ASSISTANT_DEV_PASSWORD:-assistant-dev}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: *password
+      POSTGRES_DB: lumen
+      ASSISTANT_DEV_PASSWORD: *password
+    volumes:
+      - ./deploy/roles.sql:/seed/roles.sql:ro
+      - ./synthetic/etl.sql:/seed/etl.sql:ro
+      - ./synthetic/initdb.sh:/docker-entrypoint-initdb.d/10-assistant.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "lumen"]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    build: { context: ., target: runtime }
+    command: ["python", "-m", "app.migrate"]
+    environment:
+      ASSISTANT_OWNER_DATABASE_URL: postgresql://assistant_owner:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@db/lumen
+    depends_on:
+      db: { condition: service_healthy }
+
+  assistant:
+    build: { context: ., target: runtime }
+    ports: ["127.0.0.1:8100:8100"]
+    environment:
+      ASSISTANT_APP_DATABASE_URL: postgresql://assistant_app:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@db/lumen
+      ASSISTANT_READER_DATABASE_URL: postgresql://assistant_reader:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@db/lumen
+    depends_on:
+      migrate: { condition: service_completed_successfully }

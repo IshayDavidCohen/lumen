@@ -1,4 +1,4 @@
-"""Model protocol v2 (LLM_PROTOCOL.md). Internal: never returned over HTTP.
+"""Model protocol v2.1 (LLM_PROTOCOL.md). Internal: never returned over HTTP.
 
 The model answers with exactly one JSON object, one of three actions. Anything
 else (unknown fields, Markdown fences, prose around the JSON, several objects)
@@ -21,7 +21,8 @@ class _Action(BaseModel):
 class ModelFigure(_Action):
     """Plotly subset with "$column" bindings into a result, never literal arrays.
 
-    Binding and validation against the result happen in the chart module (M2).
+    Traces may add group: "$column" for one trace per distinct value (v2.1).
+    Binding and validation against the result happen in charts.py.
     """
 
     data: Annotated[list[dict[str, Any]], Field(min_length=1)]

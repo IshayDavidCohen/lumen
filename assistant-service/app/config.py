@@ -6,9 +6,10 @@ ASSISTANT_SQL_BUDGET='{"normal":0,"graph":2,"analyze":8}'.
 """
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Mode = Literal["normal", "graph", "analyze"]
@@ -24,6 +25,31 @@ class Settings(BaseSettings):
     # exists for authorization and isolation tests.
     synthetic_users: tuple[str, ...] = ("synthetic-user-1", "synthetic-user-2")
     synthetic_user_header: str = "X-Lumen-Dev-User"
+
+    # Who may read which batch (app/authz.py). Only the synthetic authorizer
+    # exists; production replaces it (M5).
+    authorizer: Literal["synthetic"] = "synthetic"
+
+    # ── Database ───────────────────────────────────────────────
+    # Two roles, two pools (deploy/roles.sql). No defaults: credentials come
+    # from the environment. Without them the service starts and answers 503.
+    app_database_url: SecretStr | None = None  # assistant_app
+    reader_database_url: SecretStr | None = None  # assistant_reader; must be the primary, not a standby
+    owner_database_url: SecretStr | None = None  # assistant_owner, python -m app.migrate only
+    app_pool_max: int = Field(5, gt=0)
+    # Approved relations: the single source of truth for generated SQL (app/catalog.py).
+    catalog_path: Path = Path(__file__).resolve().parent.parent / "synthetic" / "catalog.toml"
+
+    # ── Model ──────────────────────────────────────────────────
+    # scripted: deterministic local stand-in. openai: an OpenAI-compatible
+    # /chat/completions server (e.g. vLLM). Not verified against the on-prem model.
+    model_provider: Literal["scripted", "openai"] = "scripted"
+    model_url: str | None = None  # e.g. http://model.internal:8000/v1
+    model_name: str | None = None
+    model_api_key: SecretStr | None = None
+    model_timeout_s: float = Field(60, gt=0)  # per call, capped by the remaining deadline
+    model_json_mode: bool = False  # send response_format json_object if the server supports it
+    prompt_history_turns: int = Field(6, ge=0)
 
     # ── HTTP ───────────────────────────────────────────────────
     # Lumen's Vite dev server; the browser calls the service directly in local development.
