@@ -1,0 +1,5 @@
+{
+  "execution_id": "exec-0003",
+  "status": "failed",
+  "error": "The model did not return a valid action. Try rephrasing the request."
+}

@@ -1,0 +1,45 @@
+{
+  "conversation": {
+    "id": "conv-0001",
+    "title": "Plot mean latency by iteration",
+    "updated_at": "2026-12-20T09:00:00Z"
+  },
+  "messages": [
+    {
+      "id": "msg-0001",
+      "role": "user",
+      "mode": "graph",
+      "batch_ids": [
+        "batch-0419"
+      ],
+      "content": {
+        "text": "Plot mean latency by iteration",
+        "artifacts": []
+      },
+      "created_at": "2026-12-20T09:00:00Z",
+      "execution": {
+        "execution_id": "exec-0001",
+        "status": "running",
+        "stage": "Querying data"
+      }
+    },
+    {
+      "id": "msg-0002",
+      "role": "assistant",
+      "mode": "graph",
+      "batch_ids": [
+        "batch-0419"
+      ],
+      "content": {
+        "text": "",
+        "artifacts": []
+      },
+      "created_at": "2026-12-20T09:00:00Z",
+      "execution": {
+        "execution_id": "exec-0001",
+        "status": "running",
+        "stage": "Querying data"
+      }
+    }
+  ]
+}

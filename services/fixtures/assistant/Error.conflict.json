@@ -1,0 +1,4 @@
+{
+  "code": "SERVER_ERROR",
+  "message": "Another reply is still running in this conversation."
+}

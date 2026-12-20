@@ -1,0 +1,45 @@
+{
+  "text": "Mean latency by iteration for batch-0419. Iteration 2 is the highest at 48 ms.",
+  "artifacts": [
+    {
+      "type": "plotly",
+      "figure": {
+        "data": [
+          {
+            "type": "bar",
+            "name": "batch-0419",
+            "x": [
+              0,
+              1,
+              2
+            ],
+            "y": [
+              12,
+              15,
+              48
+            ]
+          }
+        ],
+        "layout": {
+          "title": {
+            "text": "Mean latency by iteration (ms)"
+          },
+          "xaxis": {
+            "title": {
+              "text": "iteration"
+            }
+          },
+          "yaxis": {
+            "title": {
+              "text": "mean_ms"
+            }
+          }
+        }
+      },
+      "batch_ids": [
+        "batch-0419"
+      ],
+      "note": "AVG(latency_ms) per iteration from analysis_a."
+    }
+  ]
+}

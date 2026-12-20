@@ -39,9 +39,10 @@ async function handleResponse<T>(response: Response): Promise<T> {
 export async function apiGet<T>(
   path: string,
   signal?: AbortSignal,
+  baseUrl = BASE_URL,
 ): Promise<T> {
   try {
-    const response = await fetch(`${BASE_URL}${path}`, { signal });
+    const response = await fetch(`${baseUrl}${path}`, { signal });
     return handleResponse<T>(response);
   } catch (error) {
     if (error instanceof ApiError) throw error;
@@ -64,9 +65,10 @@ export async function apiPost<T>(
   body: unknown,
   signal?: AbortSignal,
   headers?: Record<string, string>,
+  baseUrl = BASE_URL,
 ): Promise<T> {
   try {
-    const response = await fetch(`${BASE_URL}${path}`, {
+    const response = await fetch(`${baseUrl}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...headers },
       body: JSON.stringify(body),
@@ -93,9 +95,10 @@ export async function apiPatch<T>(
   path: string,
   body: unknown,
   signal?: AbortSignal,
+  baseUrl = BASE_URL,
 ): Promise<T> {
   try {
-    const response = await fetch(`${BASE_URL}${path}`, {
+    const response = await fetch(`${baseUrl}${path}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -121,9 +124,10 @@ export async function apiPatch<T>(
 export async function apiDelete<T = void>(
   path: string,
   signal?: AbortSignal,
+  baseUrl = BASE_URL,
 ): Promise<T> {
   try {
-    const response = await fetch(`${BASE_URL}${path}`, {
+    const response = await fetch(`${baseUrl}${path}`, {
       method: "DELETE",
       signal,
     });

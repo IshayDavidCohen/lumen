@@ -1,0 +1,8 @@
+{
+  "text": "Which latency measure should I plot?",
+  "artifacts": [],
+  "options": [
+    "Processing",
+    "End-to-end"
+  ]
+}

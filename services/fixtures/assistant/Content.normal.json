@@ -1,0 +1,4 @@
+{
+  "text": "p95 is the 95th percentile: 95% of measurements are at or below it. It describes the slow tail without being as sensitive to single outliers as the maximum.",
+  "artifacts": []
+}

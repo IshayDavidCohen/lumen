@@ -1,0 +1,61 @@
+{
+  "text": "Mean latency fell in every iteration from batch-0419 to batch-0420. The largest change is iteration 2: 48 ms to 15 ms, a 33 ms difference. Iterations 0 and 1 each changed by 2 ms.\n\nOnly analysis_a was compared. analysis_b exists for batch-0419 but not for batch-0420. This comparison does not establish a cause.",
+  "artifacts": [
+    {
+      "type": "plotly",
+      "figure": {
+        "data": [
+          {
+            "type": "bar",
+            "name": "batch-0419",
+            "x": [
+              0,
+              1,
+              2
+            ],
+            "y": [
+              12,
+              15,
+              48
+            ]
+          },
+          {
+            "type": "bar",
+            "name": "batch-0420",
+            "x": [
+              0,
+              1,
+              2
+            ],
+            "y": [
+              10,
+              13,
+              15
+            ]
+          }
+        ],
+        "layout": {
+          "title": {
+            "text": "Mean latency by iteration (ms)"
+          },
+          "barmode": "group",
+          "xaxis": {
+            "title": {
+              "text": "iteration"
+            }
+          },
+          "yaxis": {
+            "title": {
+              "text": "mean_ms"
+            }
+          }
+        }
+      },
+      "batch_ids": [
+        "batch-0419",
+        "batch-0420"
+      ],
+      "note": "AVG(latency_ms) per iteration from analysis_a, one query per batch."
+    }
+  ]
+}

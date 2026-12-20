@@ -1,0 +1,7 @@
+{
+  "mode": "graph",
+  "content": "Plot mean latency by iteration",
+  "batch_ids": [
+    "batch-0419"
+  ]
+}
