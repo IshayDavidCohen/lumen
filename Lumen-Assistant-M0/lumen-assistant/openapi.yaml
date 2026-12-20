@@ -1,0 +1,364 @@
+openapi: 3.1.0
+info:
+  title: Lumen Assistant
+  version: 0.1.0
+  description: Proposed MVP. All routes require gateway-authenticated identity and
+    ownership checks. On-prem auth transport pending verification.
+paths:
+  /assistant/conversations:
+    get:
+      operationId: listConversations
+      responses:
+        '200':
+          description: Owned conversations, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/History'
+        default:
+          description: 400/422 invalid request, 401/403 access denied, 404 unknown
+            ID, 409 conflicting execution, 5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: createConversation
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        default:
+          description: 400/422 invalid request, 401/403 access denied, 404 unknown
+            ID, 409 conflicting execution, 5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Create'
+  /assistant/conversations/{conversation_id}:
+    parameters:
+    - in: path
+      name: conversation_id
+      required: true
+      schema: &id001
+        type: string
+        minLength: 1
+    get:
+      operationId: getConversation
+      responses:
+        '200':
+          description: Messages in submission order, including pending replies
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: 400/422 invalid request, 401/403 access denied, 404 unknown
+            ID, 409 conflicting execution, 5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    patch:
+      operationId: renameConversation
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        default:
+          description: 400/422 invalid request, 401/403 access denied, 404 unknown
+            ID, 409 conflicting execution, 5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Rename'
+    delete:
+      operationId: deleteConversation
+      responses:
+        '204':
+          description: Deleted. Reject while active.
+        default:
+          description: 400/422 invalid request, 401/403 access denied, 404 unknown
+            ID, 409 conflicting execution, 5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /assistant/conversations/{conversation_id}/messages:
+    parameters:
+    - in: path
+      name: conversation_id
+      required: true
+      schema: *id001
+    post:
+      operationId: submitMessage
+      responses:
+        '202':
+          description: Accepted. Poll by execution_id and refresh conversation at
+            termination.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Execution'
+        default:
+          description: 400/422 invalid request, 401/403 access denied, 404 unknown
+            ID, 409 conflicting execution, 5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Submit'
+  /assistant/executions/{execution_id}:
+    parameters:
+    - in: path
+      name: execution_id
+      required: true
+      schema: *id001
+    get:
+      operationId: getExecution
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Execution'
+        default:
+          description: 400/422 invalid request, 401/403 access denied, 404 unknown
+            ID, 409 conflicting execution, 5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /assistant/executions/{execution_id}/cancel:
+    parameters:
+    - in: path
+      name: execution_id
+      required: true
+      schema: *id001
+    post:
+      operationId: cancelExecution
+      responses:
+        '200':
+          description: Return cancelled or the already terminal state. Repeated cancellation
+            is safe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Execution'
+        default:
+          description: 400/422 invalid request, 401/403 access denied, 404 unknown
+            ID, 409 conflicting execution, 5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    Create:
+      type: object
+      required: []
+      additionalProperties: false
+      properties:
+        title: *id001
+    Rename:
+      type: object
+      required:
+      - title
+      additionalProperties: false
+      properties:
+        title: *id001
+    Conversation:
+      type: object
+      required:
+      - id
+      - title
+      - updated_at
+      additionalProperties: false
+      properties:
+        id: *id001
+        title: &id002
+          type: string
+        updated_at: &id005
+          type: string
+          format: date-time
+    History:
+      type: array
+      items:
+        $ref: '#/components/schemas/Conversation'
+    Session:
+      type: object
+      required:
+      - conversation
+      - messages
+      additionalProperties: false
+      properties:
+        conversation:
+          $ref: '#/components/schemas/Conversation'
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+    Submit:
+      type: object
+      required:
+      - mode
+      - content
+      - batch_ids
+      additionalProperties: false
+      properties:
+        mode: &id003
+          type: string
+          enum:
+          - normal
+          - graph
+          - analyze
+        content: *id001
+        batch_ids: &id004
+          type: array
+          items: *id001
+          uniqueItems: true
+      allOf:
+      - if:
+          properties:
+            mode:
+              type: string
+              enum:
+              - graph
+              - analyze
+        then:
+          properties:
+            batch_ids:
+              minItems: 1
+      example:
+        mode: graph
+        content: Plot mean latency per iteration
+        batch_ids:
+        - batch-0419
+    Execution:
+      type: object
+      required:
+      - execution_id
+      - status
+      additionalProperties: false
+      properties:
+        execution_id: *id001
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - completed
+          - failed
+          - cancelled
+        stage: *id002
+        error: *id002
+    Message:
+      type: object
+      required:
+      - id
+      - role
+      - mode
+      - batch_ids
+      - content
+      - created_at
+      - execution
+      additionalProperties: false
+      properties:
+        id: *id001
+        role:
+          type: string
+          enum:
+          - user
+          - assistant
+        mode: *id003
+        batch_ids: *id004
+        content:
+          $ref: '#/components/schemas/Content'
+        created_at: *id005
+        execution:
+          $ref: '#/components/schemas/Execution'
+      description: Both messages of a turn expose the same current execution snapshot.
+        Pending assistant content has empty text and artifacts.
+    Content:
+      type: object
+      required:
+      - text
+      - artifacts
+      additionalProperties: false
+      properties:
+        text: *id002
+        artifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chart'
+        options:
+          type: array
+          items: *id002
+    Chart:
+      type: object
+      required:
+      - type
+      - figure
+      - batch_ids
+      - note
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum:
+          - plotly
+        figure:
+          $ref: '#/components/schemas/Figure'
+        batch_ids: *id004
+        note: *id002
+    Figure:
+      type: object
+      required:
+      - data
+      - layout
+      additionalProperties: false
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+          minItems: 1
+        layout:
+          type: object
+          additionalProperties: true
+      description: Service-validated Plotly subset defined in LLM_PROTOCOL.md, with
+        x and y already resolved to arrays.
+    Error:
+      type: object
+      required:
+      - code
+      - message
+      additionalProperties: false
+      properties:
+        code: *id001
+        message: *id001
