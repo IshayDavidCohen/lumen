@@ -14,12 +14,14 @@ flowchart TD
 
 Both database boxes belong to the existing PostgreSQL instance. One new FastAPI service handles modes, model calls, execution state and chart binding. Production uses ingestion-api as the authenticated gateway. Forward the same assistant paths and trusted user identity. Local development can route those paths directly to the service with synthetic identity. Existing batch discovery stays in Lumen.
 
+The service lives in `assistant-service/`, deployable on its own and outside the Vite build. The frontend reaches it at `VITE_ASSISTANT_BASE_URL` (default `VITE_BASE_URL`) and mocks it with `VITE_ASSISTANT_MOCK` (default `VITE_MOCK`). Locally, Batches can stay mocked while the assistant runs live.
+
 Direct reads remove the callback to POST /query and its serialization overhead. They couple the service to ETL schemas and share database capacity with ingestion. Keep schema-specific SQL in one data access module. No changes to existing query endpoints.
 
 ## Context resolution
 
-1. Resolve the caller from the trusted gateway. Check conversation ownership and authorize every batch. Never accept a user identity supplied by the model.
-2. Resolve batch_id to run_id through batches. Use analysis_metadata by batch_id to discover analyses. Verify availability before reading. Resolve names through approved mappings to actual relations and columns.
+1. Resolve the caller from the trusted gateway. Check conversation ownership and authorize every batch. Never accept a user identity supplied by the model. Local development uses two synthetic identities, the second for authorization and isolation tests. No production authentication system is introduced here. The gateway mechanism is confirmed in M5.
+2. Resolve batch_id to run_id through batches. Use analysis_metadata by batch_id to discover analyses. It is the existing on-prem table recording which analyses ran for each batch. The pipeline definition separately describes table mappings and filtering strategy (`run_id` or `batch_id`). Keep all of this schema-specific behavior in `etl_access.py`. Verify availability before reading. Resolve names through approved mappings to actual relations and columns.
 3. Preserve the mapping of batch, run and analysis. If only one batch has analysis_a, a comparison cannot assume both do. Distinguish pending, missing and empty. Fail clearly on ambiguous mappings.
 4. Supply only relevant schemas, units and grouping keys. Apply scope to every query independently. Shared analysis tables contain many runs. Never rely on the model remembering a WHERE clause.
 
@@ -35,8 +37,12 @@ Proposed minimal implementation uses two assistant-owned tables.
 
 | Table | Fields |
 |---|---|
-| conversations | id, owner_id, title, created_at, updated_at |
-| messages | id, conversation_id, sequence, role, mode, batch_ids, content JSONB, execution_id, status, stage, error, created_at, updated_at |
+| conversations | id, owner_id, title, title_is_custom, created_at, updated_at |
+| messages | id, conversation_id, sequence, role, mode, batch_ids, content JSONB, execution_id, client_request_id, status, stage, error, created_at, updated_at |
+
+The user message carries the client_request_id, with UNIQUE (conversation_id, client_request_id). An identical retry returns the original execution. Reusing an ID with a different mode, content or selection is rejected with 422.
+
+A conversation without a custom title takes its title from the first user message (first line, whitespace collapsed, at most 80 characters) without a model call. Conversations without messages are not listed in history.
 
 Persist a user message and pending assistant message atomically. Both carry the same execution_id and immutable selection. The assistant row holds lifecycle state. Enforce one active reply per conversation and stable message ordering. Store bounded rendered figures alongside text. Keep intermediate results local to the execution and discard them on termination. Follow-ups use stored chart metadata and fresh authorized queries. Past charts remain snapshots.
 

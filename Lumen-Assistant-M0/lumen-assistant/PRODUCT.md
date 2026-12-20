@@ -16,7 +16,7 @@ Graph and Analyze require at least one batch. The user can compare batches. Only
 
 1. Open Assistant from batch-0419. Select Graph and request mean latency by iteration.
 2. Verify the result against an independently computed fixture. Expand, zoom and download the chart.
-3. Ask to exclude iteration 3. A new reply contains a second graph. The first stays intact.
+3. Ask to exclude iteration 2 (iterations are zero-based). A new reply contains a second graph. The first stays intact.
 4. Add batch-0420 and select Analyze. Ask what changed. Check that each reported measurement belongs to the correct batch.
 5. Reload. Restore the conversation, both figures and the selection used for each message.
 

@@ -1,4 +1,4 @@
-# Model protocol · v1
+# Model protocol · v2
 
 The provider receives a prompt and returns text. A scripted adapter simulates that interface locally. The orchestrator validates exactly one JSON object per response against a strict Pydantic union keyed by action. Reject unknown fields and free-form wrappers. Only the service executes SQL.
 
@@ -6,18 +6,18 @@ The provider receives a prompt and returns text. A scripted adapter simulates th
 
 Include the mode, allowed actions, user request, authorized batch mapping, relevant table schemas and units, compatible recent messages, and compact observations. Treat row values and user text as untrusted data. Keep instructions separate from data. Never include credentials, raw figure arrays or unrelated history. On a batch change, remove stale observations and resolve the new scope before answering.
 
-## Four possible actions
+## Three possible actions
 
 **execute_sql** requests one investigation step. Store its bounded result under an execution-local ID. Append an observation and ask the model for the next action.
 
 ```json
-{"action":"execute_sql","sql":"SELECT iteration_id, AVG(latency_ms) AS mean_ms FROM analysis_a GROUP BY iteration_id ORDER BY iteration_id"}
+{"action":"execute_sql","sql":"SELECT iteration, AVG(latency_ms) AS mean_ms FROM analysis_a GROUP BY iteration ORDER BY iteration"}
 ```
 
 This synthetic relation is already restricted to the selected run. Send the model a compact observation such as the following.
 
 ```json
-{"result_id":"r1","columns":["iteration_id","mean_ms"],"rows":[[1,12],[2,15],[3,48]],"row_count":3,"truncated":false}
+{"result_id":"r1","columns":["iteration","mean_ms"],"rows":[[0,12],[1,15],[2,48]],"row_count":3,"truncated":false}
 ```
 
 A preview can be smaller than the stored result. Mark partial previews explicitly. Use null for unknown total count. Never infer population statistics from a truncated preview. Ask for a SQL aggregate instead.
@@ -25,28 +25,30 @@ A preview can be smaller than the stored result. Mark partial previews explicitl
 **query_and_plot** combines one query and one figure in a single model response. Bind against this query's result and finish. No generated statistical claims before seeing the result.
 
 ```json
-{"action":"query_and_plot","sql":"SELECT iteration_id, AVG(latency_ms) AS mean_ms FROM analysis_a GROUP BY iteration_id ORDER BY iteration_id","figure":{"data":[{"type":"bar","x":"$iteration_id","y":"$mean_ms"}],"layout":{"title":{"text":"Mean latency by iteration (ms)"}}}}
+{"action":"query_and_plot","sql":"SELECT iteration, AVG(latency_ms) AS mean_ms FROM analysis_a GROUP BY iteration ORDER BY iteration","figure":{"data":[{"type":"bar","x":"$iteration","y":"$mean_ms"}],"layout":{"title":{"text":"Mean latency by iteration (ms)"}}}}
 ```
 
-**final_answer** finishes with Markdown and zero or more figures referencing existing results.
+**final_answer** finishes with Markdown, zero or more figures referencing existing results and, optionally, response choices.
 
 ```json
-{"action":"final_answer","content":"Iteration 3 had the highest mean latency at 48 ms. This comparison does not establish a cause.","artifacts":[{"type":"plotly","result_id":"r1","figure":{"data":[{"type":"bar","x":"$iteration_id","y":"$mean_ms"}],"layout":{"title":{"text":"Mean latency (ms)"}}}}]}
+{"action":"final_answer","content":"Iteration 2 had the highest mean latency at 48 ms. This comparison does not establish a cause.","artifacts":[{"type":"plotly","result_id":"r1","figure":{"data":[{"type":"bar","x":"$iteration","y":"$mean_ms"}],"layout":{"title":{"text":"Mean latency (ms)"}}}}]}
 ```
 
-**clarification** finishes the execution and asks the user for information. A response starts a fresh execution.
+To ask the user for information, finish with `final_answer` and add `options`. The service stores them as `Content.options`, and the UI offers them as choices for the next reply. The user's reply, a choice or free text, starts a fresh execution.
 
 ```json
-{"action":"clarification","content":"Which latency measure should I plot?","options":["Processing","End-to-end"]}
+{"action":"final_answer","content":"Which latency measure should I plot?","options":["Processing","End-to-end"]}
 ```
 
 ## Policy and rendering
 
 | Mode | Actions | Proposed SQL budget |
 |---|---|---|
-| Normal | final_answer without figures, clarification | 0 |
-| Graph | All four, prefer query_and_plot | 2 |
-| Analyze | execute_sql, final_answer, clarification | 8 |
+| Normal | final_answer without figures | 0 |
+| Graph | All three, prefer query_and_plot | 2 |
+| Analyze | execute_sql, final_answer | 8 |
+
+Every mode may answer with `options`. Budgets and the other limits are configurable. Their defaults live in `assistant-service/app/config.py`.
 
 Graph should produce a figure or a clear explanation. Analyze can attach multiple figures. During initial development support scatter, line via scatter mode, and bar. Resolve x and y bindings only against the named result. Validate column names, compatible lengths and types. Reject literal measurement arrays from the model, foreign result IDs, unsupported fields and external resources. Emit ordinary Plotly arrays to React. Use a service-controlled chart configuration.
 
