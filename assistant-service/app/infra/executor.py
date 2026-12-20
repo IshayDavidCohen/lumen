@@ -27,66 +27,22 @@ import json
 import logging
 import math
 import uuid
-from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
 import psycopg
 from psycopg import AsyncConnection, errors
 
-from .catalog import BATCH_COLUMN, GRANTS_TABLE, SCOPE_SCHEMA, Catalog
-from .config import Settings
-from .db import Database
-from .etl_access import Scope
-from .sql_guard import CheckedSql, describe
+from ..application.sql_guard import CheckedSql, describe
+from ..config import Settings
+from ..domain.catalog import BATCH_COLUMN, GRANTS_TABLE, SCOPE_SCHEMA, Catalog
+from ..domain.errors import SqlFailed
+from ..domain.models import Result, Scope
+from .database import Database
 
 log = logging.getLogger(__name__)
 
 FETCH_CHUNK = 500
-NUMERIC_TYPES = frozenset({"int2", "int4", "int8", "float4", "float8", "numeric", "oid"})
-
-
-class SqlFailed(Exception):
-    """The database refused or aborted the query. The message is shown to the model."""
-
-
-@dataclass
-class Result:
-    result_id: str
-    sql: str
-    relations: frozenset[str]
-    columns: list[str]
-    types: list[str]
-    rows: list[list[Any]]
-    truncated: bool
-    batch_ids: list[str] = field(default_factory=list)
-    note: str = ""  # service-written transformation note, e.g. "avg(latency_ms) per iteration from analysis_a."
-
-    def is_numeric(self, column: str) -> bool:
-        return self.types[self.columns.index(column)] in NUMERIC_TYPES
-
-    def column(self, name: str) -> list[Any]:
-        index = self.columns.index(name)
-        return [row[index] for row in self.rows]
-
-    def preview(self, max_rows: int, max_bytes: int) -> dict[str, Any]:
-        """The compact observation the model sees (LLM_PROTOCOL.md)."""
-        rows, size = [], 0
-        for row in self.rows[:max_rows]:
-            size += len(json.dumps(row))
-            if size > max_bytes:
-                break
-            rows.append(row)
-        observation: dict[str, Any] = {
-            "result_id": self.result_id,
-            "columns": self.columns,
-            "rows": rows,
-            "row_count": None if self.truncated else len(self.rows),
-            "truncated": self.truncated,
-        }
-        if len(rows) < len(self.rows):
-            observation["preview"] = f"first {len(rows)} of {'at least ' if self.truncated else ''}{len(self.rows)} rows"
-        return observation
 
 
 def _jsonable(value: Any) -> Any:

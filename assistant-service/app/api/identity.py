@@ -10,7 +10,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
 
-from .config import Settings, get_settings
+from ..config import Settings, get_settings
 
 
 def current_user(request: Request, settings: Annotated[Settings, Depends(get_settings)]) -> str:

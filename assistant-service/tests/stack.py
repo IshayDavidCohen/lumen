@@ -14,10 +14,10 @@ from contextlib import asynccontextmanager
 import httpx
 from psycopg_pool import AsyncConnectionPool
 
-from app.broker import Broker
 from app.config import Settings
+from app.infra.broker import Broker
+from app.infra.scripted import ScriptedProvider
 from app.main import create_app, start_services, stop_services
-from app.scripted import ScriptedProvider
 from app.worker import Worker, start_worker, stop_worker
 from synthetic.outbox_publisher import OutboxPublisher
 from tests.conftest import AMQP_URL, Dsns, make_settings

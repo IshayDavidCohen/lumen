@@ -27,7 +27,7 @@ import aio_pika
 from aio_pika.abc import AbstractIncomingMessage, AbstractRobustChannel, AbstractRobustConnection
 from aio_pika.exceptions import AMQPError, DeliveryError
 
-from .config import Settings
+from ..config import Settings
 
 
 class PublishFailed(Exception):

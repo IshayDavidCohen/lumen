@@ -21,8 +21,9 @@ import json
 import re
 from typing import Any
 
-from .model import PromptMessage, ProviderError
-from .prompt import CONTEXT, OBSERVATION, SERVICE
+from ..application.prompt import CONTEXT, OBSERVATION, SERVICE
+from ..domain.errors import ProviderError
+from .model import PromptMessage
 
 TITLE = "Mean latency by iteration (ms)"
 LATENCY = "analysis_a"

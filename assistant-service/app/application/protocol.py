@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
-from .config import Mode
+from ..config import Mode
 
 NonEmpty = Annotated[str, StringConstraints(min_length=1)]
 

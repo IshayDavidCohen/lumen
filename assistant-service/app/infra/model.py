@@ -17,13 +17,10 @@ from typing import Protocol
 
 import httpx
 
-from .config import Settings
+from ..config import Settings
+from ..domain.errors import ProviderError
 
 PromptMessage = dict[str, str]  # {"role": "system" | "user" | "assistant", "content": str}
-
-
-class ProviderError(Exception):
-    """The model could not be reached or answered with an error. The message is safe to show."""
 
 
 class ModelProvider(Protocol):

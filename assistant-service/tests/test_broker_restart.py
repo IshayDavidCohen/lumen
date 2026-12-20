@@ -32,6 +32,7 @@ async def restart_broker() -> None:
 
 async def consumers(s) -> int:
     import aio_pika
+
     from tests.conftest import AMQP_URL
 
     connection = await aio_pika.connect(AMQP_URL)

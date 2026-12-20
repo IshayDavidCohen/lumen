@@ -13,7 +13,7 @@ from typing import Any, Protocol
 
 from psycopg import AsyncConnection
 
-from .config import Settings
+from ..config import Settings
 
 
 class Outbox(Protocol):

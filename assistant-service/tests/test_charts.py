@@ -2,10 +2,9 @@
 
 import pytest
 
-from app.charts import ChartRejected, bind
-from app.executor import Result
-from app.protocol import ModelFigure
-from app.schemas import Chart
+from app.application.charts import ChartRejected, bind
+from app.application.protocol import ModelFigure
+from app.domain.models import Chart, Result
 
 
 def result(truncated=False) -> Result:

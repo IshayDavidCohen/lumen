@@ -9,75 +9,12 @@ Adapt the two queries below to the on-prem table and column names (M5).
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
-from typing import Literal
 
 from psycopg import AsyncConnection
 
-from .catalog import BATCH_COLUMN, SCOPE_SCHEMA, Catalog, Relation
-
-Availability = Literal["available", "empty", "pending", "failed", "missing"]
-QUERYABLE: frozenset[str] = frozenset({"available", "empty"})
-
-
-class ScopeError(Exception):
-    """The ETL metadata cannot be mapped unambiguously. The message is safe to show."""
-
-
-@dataclass(frozen=True)
-class BatchContext:
-    batch_id: str
-    run_id: str
-    analyses: dict[str, Availability]
-
-
-@dataclass(frozen=True)
-class RelationInfo:
-    relation: Relation
-    types: dict[str, str]  # view column -> SQL type, batch_id first
-
-
-@dataclass(frozen=True)
-class Scope:
-    batches: tuple[BatchContext, ...]
-    relations: dict[str, RelationInfo] = field(default_factory=dict)
-
-    @property
-    def batch_ids(self) -> list[str]:
-        return [b.batch_id for b in self.batches]
-
-    def queryable(self, relation: str) -> list[BatchContext]:
-        return [b for b in self.batches if b.analyses.get(relation) in QUERYABLE]
-
-    def grant_rows(self, relations: Sequence[str]) -> list[tuple[str, str, str]]:
-        """(relation, batch_id, filter_value) for every selected batch that has the analysis."""
-        rows = []
-        for name in sorted(set(relations)):
-            info = self.relations.get(name)
-            if info is None:
-                continue
-            for batch in self.queryable(name):
-                value = batch.run_id if info.relation.filter.by == "run_id" else batch.batch_id
-                rows.append((name, batch.batch_id, value))
-        return rows
-
-    def coverage_gaps(self, relations: Sequence[str] | None = None) -> list[str]:
-        """One sentence per relation not available for every selected batch (decision 5).
-
-        relations limits the check to those names (e.g. the relations a chart's query read).
-        """
-        notes = []
-        for name in self.relations:
-            if relations is not None and name not in relations:
-                continue
-            by_state: dict[str, list[str]] = {}
-            for batch in self.batches:
-                state = batch.analyses.get(name, "missing")
-                if state != "available":
-                    by_state.setdefault(state, []).append(batch.batch_id)
-            for state, ids in by_state.items():
-                notes.append(f"{name} is {state} for {', '.join(ids)}.")
-        return notes
+from ..domain.catalog import BATCH_COLUMN, SCOPE_SCHEMA, Catalog
+from ..domain.errors import ScopeError
+from ..domain.models import Availability, BatchContext, RelationInfo, Scope
 
 
 def _availability(status: str, row_count: int | None) -> Availability:

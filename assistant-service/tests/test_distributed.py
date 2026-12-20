@@ -11,11 +11,10 @@ import psycopg
 import pytest
 from pydantic import SecretStr
 
-from app import broker as broker_module
-from app.broker import execution_body
-from app.store import LEASE_ERROR, UNDELIVERABLE_ERROR, Job, Outcome
-from tests.conftest import AMQP_URL
-from tests.conftest import needs_stack
+from app.infra import broker as broker_module
+from app.domain.models import LEASE_ERROR, UNDELIVERABLE_ERROR, Job, Outcome
+from app.infra.broker import execution_body
+from tests.conftest import AMQP_URL, needs_stack
 from tests.stack import Stack, stack
 
 pytestmark = needs_stack

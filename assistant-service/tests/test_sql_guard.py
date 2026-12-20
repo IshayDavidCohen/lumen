@@ -6,7 +6,7 @@ them: test_isolation_db.py proves the database enforces scope without the guard.
 
 import pytest
 
-from app.sql_guard import SqlRejected, check_sql, describe
+from app.application.sql_guard import SqlRejected, check_sql, describe
 
 RELATIONS = frozenset({"analysis_a", "analysis_b"})
 

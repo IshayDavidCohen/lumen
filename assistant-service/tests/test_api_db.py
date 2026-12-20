@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from app.orchestrator import INCOMPLETE
+from app.application.orchestrator import INCOMPLETE
 from tests.conftest import needs_stack
 from tests.stack import USER1, USER2, stack
 

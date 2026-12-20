@@ -19,9 +19,9 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from pydantic import SecretStr
 
-from app.catalog import load_catalog
 from app.config import Settings
-from app.db import Database, open_worker_database
+from app.domain.catalog import load_catalog
+from app.infra.database import Database, open_worker_database
 from app.migrate import apply_migrations, sync_views
 
 SERVICE = Path(__file__).resolve().parents[1]

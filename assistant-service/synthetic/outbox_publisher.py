@@ -27,8 +27,8 @@ from psycopg import AsyncConnection, OperationalError
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
-from app.broker import Broker, PublishFailed
 from app.config import backoff
+from app.infra.broker import Broker, PublishFailed
 
 log = logging.getLogger(__name__)
 

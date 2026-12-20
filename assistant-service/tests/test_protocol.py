@@ -5,8 +5,8 @@ import json
 import pytest
 from pydantic import ValidationError
 
+from app.application.protocol import ALLOWED_ACTIONS, ExecuteSql, FinalAnswer, QueryAndPlot, parse_action
 from app.config import Settings
-from app.protocol import ALLOWED_ACTIONS, ExecuteSql, FinalAnswer, QueryAndPlot, parse_action
 
 SQL = "SELECT iteration, AVG(latency_ms) AS mean_ms FROM analysis_a GROUP BY iteration ORDER BY iteration"
 FIGURE = {"data": [{"type": "bar", "x": "$iteration", "y": "$mean_ms"}], "layout": {"title": {"text": "Mean latency (ms)"}}}
@@ -81,14 +81,14 @@ MALFORMED = [b"null", b"5", b"[]", b'"x"', b"{}", b'{"execution_id": null}', b'{
 
 @pytest.mark.parametrize("body", MALFORMED)
 def test_malformed_execution_messages_raise_value_error(body):
-    from app.broker import parse_execution
+    from app.infra.broker import parse_execution
 
     with pytest.raises(ValueError):
         parse_execution(body)
 
 
 def test_valid_execution_message():
-    from app.broker import parse_execution
+    from app.infra.broker import parse_execution
 
     assert parse_execution(b'{"execution_id": "6F9619FF-8B86-D011-B42D-00CF4FC964FF"}') == \
         "6f9619ff-8b86-d011-b42d-00cf4fc964ff"

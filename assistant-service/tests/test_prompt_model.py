@@ -9,10 +9,11 @@ import json
 import httpx
 import pytest
 
-from app.catalog import load_catalog
-from app.etl_access import BatchContext, RelationInfo, Scope
-from app.model import OpenAICompatibleProvider, ProviderError
-from app.prompt import Turn, build_context, initial_messages
+from app.application.prompt import build_context, initial_messages
+from app.domain.catalog import load_catalog
+from app.domain.errors import ProviderError
+from app.domain.models import BatchContext, RelationInfo, Scope, Turn
+from app.infra.model import OpenAICompatibleProvider
 from tests.conftest import SERVICE
 
 CATALOG = load_catalog(str(SERVICE / "synthetic" / "catalog.toml"))

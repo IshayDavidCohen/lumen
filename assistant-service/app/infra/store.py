@@ -16,20 +16,19 @@ expired by the PostgreSQL clock. An expired worker never regains ownership.
 import json
 import re
 import uuid
-from dataclasses import dataclass
-from enum import Enum
 from typing import Any
 
 from psycopg import AsyncConnection, OperationalError, errors
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
+from ..api.schemas import Submit
+from ..config import Settings
+from ..domain.errors import Conflict, Forbidden, Invalid, NotFound
+from ..domain.models import LEASE_ERROR, UNDELIVERABLE_ERROR, Job, Turn
 from .authz import BatchAuthorizer
-from .config import Settings
 from .etl_access import existing_batches
 from .outbox import Outbox
-from .prompt import Turn
-from .schemas import Submit
 
 # Transient: the database is down or unreachable, or the connection broke
 # (possibly mid-commit, so the outcome of the last write is unknown).
@@ -39,45 +38,6 @@ NEW_TITLE = "New conversation"
 HIDDEN_TITLE = "Untitled conversation"
 RESTRICTED_TITLE = "Restricted conversation"
 ACTIVE = ("queued", "running")
-# Shown on the reply. Neither is retried automatically: an investigation may be expensive.
-LEASE_ERROR = "The assistant stopped while preparing this reply. Retry to run it again."
-UNDELIVERABLE_ERROR = "The assistant could not start this reply. Retry to run it again."
-
-
-class NotFound(Exception):
-    pass
-
-
-class Forbidden(Exception):
-    pass
-
-
-class Conflict(Exception):
-    pass
-
-
-class Invalid(Exception):
-    pass
-
-
-class Outcome(Enum):
-    """How a claimed execution ended, for the worker's acknowledgement."""
-
-    SAVED = "saved"  # this claim's terminal state committed
-    LOST = "lost"  # cancelled, expired or swept: the state is someone else's
-    UNSAVED = "unsaved"  # the result could not be saved; the sweep will fail it
-
-
-@dataclass(frozen=True)
-class Job:
-    execution_id: str
-    claim_token: uuid.UUID
-    conversation_id: str
-    owner_id: str
-    sequence: int  # the assistant row's
-    mode: str
-    batch_ids: list[str]
-    request: str
 
 
 def _uuid(value: str) -> uuid.UUID:

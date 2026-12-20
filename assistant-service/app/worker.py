@@ -41,15 +41,16 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
-from .authz import make_authorizer
-from .broker import Broker, Delivery, parse_execution
-from .catalog import load_catalog
+from .application.orchestrator import Orchestrator
 from .config import Settings, backoff, get_settings
-from .db import Database, open_worker_database
-from .executor import Executor
-from .model import ModelProvider, make_provider
-from .orchestrator import Orchestrator
-from .store import LEASE_ERROR, UNAVAILABLE, Job, Outcome, Store
+from .domain.catalog import load_catalog
+from .domain.models import LEASE_ERROR, Job, Outcome
+from .infra.authz import make_authorizer
+from .infra.broker import Broker, Delivery, parse_execution
+from .infra.database import Database, open_worker_database
+from .infra.executor import Executor
+from .infra.model import ModelProvider, make_provider
+from .infra.store import UNAVAILABLE, Store
 
 log = logging.getLogger(__name__)
 

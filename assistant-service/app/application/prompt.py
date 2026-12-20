@@ -18,28 +18,15 @@ current selection.
 """
 
 import json
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .catalog import BATCH_COLUMN
-from .etl_access import Scope
+from ..domain.catalog import BATCH_COLUMN
+from ..domain.models import Scope, Turn
 from .protocol import ALLOWED_ACTIONS
 
 SYSTEM = (Path(__file__).resolve().parent / "prompts" / "system.md").read_text(encoding="utf-8")
 CONTEXT, OBSERVATION, SERVICE = "CONTEXT", "OBSERVATION", "SERVICE"
-
-
-@dataclass
-class Turn:
-    """One earlier, visible turn of the conversation."""
-
-    mode: str
-    batch_ids: list[str]
-    request: str
-    status: str
-    reply: str
-    charts: list[dict[str, Any]] = field(default_factory=list)  # trace entries: sql, figure, batch_ids, note
 
 
 def _relations(scope: Scope) -> list[dict[str, Any]]:

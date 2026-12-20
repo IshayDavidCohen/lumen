@@ -22,19 +22,20 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from ..config import Settings, backoff
+from ..domain.catalog import Catalog
+from ..domain.errors import ProviderError, ScopeError, SqlFailed
+from ..domain.models import Content, Job, Outcome, Result, Scope
+from ..infra.authz import BatchAuthorizer
+from ..infra.database import Database
+from ..infra.etl_access import relation_types, resolve_scope
+from ..infra.executor import Executor
+from ..infra.model import ModelProvider
+from ..infra.store import UNAVAILABLE, Store
 from . import prompt
-from .catalog import Catalog
 from .charts import ChartRejected, bind
-from .config import Settings, backoff
-from .db import Database
-from .authz import BatchAuthorizer
-from .etl_access import Scope, ScopeError, relation_types, resolve_scope
-from .executor import Executor, Result, SqlFailed
-from .model import ModelProvider, ProviderError
-from .schemas import Content
 from .protocol import ALLOWED_ACTIONS, Artifact, ExecuteSql, FinalAnswer, ModelFigure, QueryAndPlot, parse_action
 from .sql_guard import SqlRejected, check_sql
-from .store import UNAVAILABLE, Job, Outcome, Store
 
 log = logging.getLogger(__name__)
 

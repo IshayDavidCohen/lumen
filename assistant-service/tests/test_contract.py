@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import TypeAdapter, ValidationError
 
-from app import schemas
+from app.api import schemas
 from app.config import Settings
 from app.main import create_app
 

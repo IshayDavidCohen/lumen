@@ -14,7 +14,7 @@ from typing import Protocol
 
 from psycopg_pool import AsyncConnectionPool
 
-from .config import Settings
+from ..config import Settings
 
 
 class BatchAuthorizer(Protocol):

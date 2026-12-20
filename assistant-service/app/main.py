@@ -21,13 +21,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .authz import make_authorizer
+from .api.identity import CurrentUser
+from .api.schemas import Conversation, Create, Error, Execution, Rename, Session, Submit
 from .config import Settings, get_settings
-from .db import Database, open_api_database
-from .identity import CurrentUser
-from .outbox import make_outbox
-from .schemas import Conversation, Create, Error, Execution, Rename, Session, Submit
-from .store import Conflict, Forbidden, Invalid, NotFound, Store
+from .domain.errors import Conflict, Forbidden, Invalid, NotFound
+from .infra.authz import make_authorizer
+from .infra.database import Database, open_api_database
+from .infra.outbox import make_outbox
+from .infra.store import Store
 
 ERRORS = {"default": {"model": Error, "description": "Error"}}
 STATUS = {NotFound: 404, Forbidden: 403, Conflict: 409, Invalid: 422}

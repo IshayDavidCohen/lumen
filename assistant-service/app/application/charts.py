@@ -13,7 +13,7 @@ in first-appearance order (decision 2): one chart can compare batches.
 import json
 from typing import Any
 
-from .executor import Result
+from ..domain.models import Result
 from .protocol import ModelFigure
 
 TRACE_TYPES = {"bar", "scatter"}

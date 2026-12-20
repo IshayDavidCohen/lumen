@@ -8,10 +8,11 @@ import time
 
 import pytest
 
-from app.catalog import load_catalog
-from app.etl_access import relation_types, resolve_scope
-from app.executor import Executor, SqlFailed
-from app.sql_guard import check_sql
+from app.application.sql_guard import check_sql
+from app.domain.catalog import load_catalog
+from app.domain.errors import SqlFailed
+from app.infra.etl_access import relation_types, resolve_scope
+from app.infra.executor import Executor
 from tests.conftest import SERVICE, make_settings, needs_db
 
 pytestmark = needs_db
@@ -59,7 +60,7 @@ async def test_missing_analysis_is_simply_not_granted(db, settings):
 
 
 async def test_failed_cleanup_on_a_reused_connection_grants_nothing(dsns, monkeypatch):
-    from app.db import open_worker_database
+    from app.infra.database import open_worker_database
 
     settings = make_settings(dsns, max_concurrent_executions=1)  # one reader connection: always reused
     db = await open_worker_database(settings)
@@ -97,7 +98,7 @@ async def test_concurrent_users_never_see_each_others_rows(db, settings):
 
 
 async def test_row_limit_truncates_without_reading_everything(dsns):
-    from app.db import open_worker_database
+    from app.infra.database import open_worker_database
 
     settings = make_settings(dsns, query_max_rows=4)
     db = await open_worker_database(settings)
@@ -113,7 +114,7 @@ async def test_row_limit_truncates_without_reading_everything(dsns):
 
 
 async def test_byte_limit_truncates(dsns):
-    from app.db import open_worker_database
+    from app.infra.database import open_worker_database
 
     settings = make_settings(dsns, query_max_bytes=40)
     db = await open_worker_database(settings)
@@ -127,7 +128,7 @@ async def test_byte_limit_truncates(dsns):
 
 
 async def test_statement_timeout(dsns):
-    from app.db import open_worker_database
+    from app.infra.database import open_worker_database
 
     settings = make_settings(dsns, query_timeout_ms=300)
     db = await open_worker_database(settings)
