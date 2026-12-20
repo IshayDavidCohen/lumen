@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { AssistantMessage, Execution } from "@/services/assistant";
+import { followBottom } from "./followBottom";
 import { MessageItem } from "./MessageItem";
 
 /** Within this distance of the bottom, new content keeps the view pinned to it. */
@@ -19,8 +20,9 @@ interface ConversationProps {
 
 /**
  * The messages, newest at the bottom. New content (replies, charts finishing
- * rendering) follows the bottom only while the user is already there; once
- * they scroll up to read, nothing moves until they come back or send.
+ * rendering) and a growing composer follow the bottom only while the user is
+ * already there; once they scroll up to read, nothing moves until they come
+ * back or send.
  */
 export function Conversation({
   conversationId,
@@ -46,15 +48,13 @@ export function Conversation({
     scrollToBottom();
   }, [conversationId, pinToken]);
 
-  // Content growing (new messages, charts rendering) keeps a pinned view at the bottom.
+  // Content growing (new messages, charts rendering) or the view shrinking (the
+  // composer growing) keeps a pinned view at the bottom.
   useEffect(() => {
+    const scroller = scrollRef.current;
     const content = contentRef.current;
-    if (!content) return;
-    const observer = new ResizeObserver(() => {
-      if (pinned.current) scrollToBottom();
-    });
-    observer.observe(content);
-    return () => observer.disconnect();
+    if (!scroller || !content) return;
+    return followBottom(scroller, content, () => pinned.current);
   }, []);
 
   const onScroll = () => {
