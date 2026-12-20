@@ -4,9 +4,10 @@ import { Download, Maximize2, X } from "lucide-react";
 import type { AssistantChart as Chart } from "@/services/assistant";
 import { PlotlyChart, type PlotlyChartHandle } from "./PlotlyChart";
 
-function chartTitle(chart: Chart): string {
+/** The figure's own title, which Plotly draws inside the chart. */
+function figureTitle(chart: Chart): string | undefined {
   const title = (chart.figure.layout.title as { text?: unknown } | undefined)?.text;
-  return typeof title === "string" && title ? title : "Chart";
+  return typeof title === "string" && title ? title : undefined;
 }
 
 function fileName(title: string): string {
@@ -43,7 +44,8 @@ export function AssistantChart({ chart }: { chart: Chart }) {
   const fullscreenRef = useRef<PlotlyChartHandle>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [failed, setFailed] = useState(false);
-  const title = chartTitle(chart);
+  const drawn = figureTitle(chart);
+  const title = drawn ?? "Chart";
 
   if (failed) {
     return <p className="text-xs text-zinc-500 dark:text-zinc-400">This chart couldn't be displayed.</p>;
@@ -72,7 +74,12 @@ export function AssistantChart({ chart }: { chart: Chart }) {
             className="fixed inset-2 z-50 flex flex-col rounded-lg bg-zinc-50 p-4 shadow-xl focus:outline-none sm:inset-6 dark:bg-zinc-950"
           >
             <div className="flex items-center gap-2">
-              <Dialog.Title className="min-w-0 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
+              {/* Plotly already draws the figure's own title: keep it for screen readers only */}
+              <Dialog.Title
+                className={
+                  drawn ? "sr-only" : "min-w-0 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100"
+                }
+              >
                 {title}
               </Dialog.Title>
               <div className="ml-auto flex shrink-0">
