@@ -1,6 +1,8 @@
 """Shared fixtures. Database tests need ASSISTANT_TEST_ADMIN_URL: a superuser on
 a disposable PostgreSQL 17 (see README, "Run the tests"). End-to-end tests also
 need ASSISTANT_TEST_AMQP_URL: a disposable RabbitMQ 4.3. Without them they skip.
+Either URL also needs ASSISTANT_TEST_DISPOSABLE=yes: the tests drop and recreate
+roles, a database and queues, and refuse to start without that confirmation.
 
 The session fixture builds a fresh database exactly as a deployment would,
 plus the synthetic seed:
@@ -30,6 +32,17 @@ AMQP_URL = os.environ.get("ASSISTANT_TEST_AMQP_URL")
 TEST_DB = "assistant_test"
 PASSWORDS = {"owner_password": "owner-test", "app_password": "app-test", "reader_password": "reader-test"}
 PUBLISHER_PASSWORD = "publisher-test"
+
+DISPOSABLE = os.environ.get("ASSISTANT_TEST_DISPOSABLE") == "yes"
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if (ADMIN_URL or AMQP_URL) and not DISPOSABLE:
+        raise pytest.UsageError(
+            "ASSISTANT_TEST_ADMIN_URL / ASSISTANT_TEST_AMQP_URL are set: these tests drop and recreate roles, "
+            "a database and queues. Point them only at disposable servers and confirm with "
+            "ASSISTANT_TEST_DISPOSABLE=yes.")
+
 
 needs_db = pytest.mark.skipif(not ADMIN_URL, reason="ASSISTANT_TEST_ADMIN_URL not set")
 needs_stack = pytest.mark.skipif(not (ADMIN_URL and AMQP_URL),

@@ -238,22 +238,19 @@ class Orchestrator:
     async def _query(self, run: Run, sql: str, *, reuse: bool = False) -> Result | None:
         """Run one query and observe it. reuse: a query that already ran returns its
         result (query_and_plot correcting only its figure) instead of a no-progress rejection."""
-        if reuse:
-            try:
-                previous = run.ran.get(check_sql(sql, frozenset(run.scope.relations)).normalized)
-            except SqlRejected:
-                previous = None
-            if previous is not None:
-                return run.results[previous]
+        try:
+            checked, rejection = check_sql(sql, frozenset(run.scope.relations)), ""
+        except SqlRejected as exc:
+            checked, rejection = None, str(exc)
+        if reuse and checked is not None and checked.normalized in run.ran:
+            return run.results[run.ran[checked.normalized]]
         if run.sql_left <= 0:
             run.calls_left = min(run.calls_left, 1)  # go straight to the summary
             run.observe({"error": "No SQL queries left."})
             return None
         run.sql_left -= 1  # rejected attempts count too
-        try:
-            checked = check_sql(sql, frozenset(run.scope.relations))
-        except SqlRejected as exc:
-            run.reject(str(exc))
+        if checked is None:
+            run.reject(rejection)
             return None
         run.relevant.update(checked.relations)
         if checked.normalized in run.ran:
@@ -278,7 +275,8 @@ class Orchestrator:
         if the reply carrying the chart is accepted."""
         note = result.note
         if run.job.mode != "normal":
-            note = " ".join([note, *run.scope.coverage_gaps(sorted(result.relations))])
+            # The analyses this query read, and those the request named but it did not.
+            note = " ".join([note, *run.scope.coverage_gaps(sorted(result.relations | run.relevant))])
         try:
             chart = bind(figure, result, note=note, max_points=self._settings.chart_max_points,
                          max_bytes=self._settings.chart_max_bytes)

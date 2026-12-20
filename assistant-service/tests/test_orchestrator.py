@@ -146,3 +146,25 @@ async def test_an_unavailable_database_while_saving_is_retried_then_unsaved():
     model = Model({"action": "query_and_plot", "sql": SQL, "figure": FIGURE})
     assert await orchestrator(down, analytics, model, persist_attempts=3).run(job()) == Outcome.UNSAVED
     assert down.fail_writes == 96  # three attempts, inference not repeated
+
+
+async def test_a_chart_discloses_gaps_in_analyses_the_request_named():
+    executions = Executions()
+    model = Model({"action": "query_and_plot", "sql": SQL, "figure": FIGURE})
+    request = "Plot mean latency by iteration next to analysis_b"
+    await orchestrator(executions, Analytics([["batch-0419", 0, 12.0]]), model).run(
+        job(request=request, batches=("batch-0419", "batch-0420")))
+    note = executions.completed[0][0]["artifacts"][0]["note"]
+    assert note.endswith("analysis_b is missing for batch-0420.")  # analysis_a is complete; not mentioned
+    assert "analysis_a is" not in note
+
+
+async def test_a_corrected_figure_reuses_the_result_without_spending_a_query():
+    executions = Executions()
+    analytics = Analytics([["batch-0419", 0, 12.0]])
+    bad = {"data": [{"type": "bar", "x": "$iteration", "y": "$nope"}]}
+    model = Model({"action": "query_and_plot", "sql": SQL, "figure": bad},
+                  {"action": "query_and_plot", "sql": SQL, "figure": FIGURE})
+    assert await orchestrator(executions, analytics, model, sql_budget={"normal": 0, "graph": 1, "analyze": 8}).run(
+        job()) == Outcome.SAVED
+    assert len(analytics.queries) == 1 and executions.completed[0][0]["artifacts"]

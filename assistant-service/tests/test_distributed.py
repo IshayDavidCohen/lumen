@@ -88,6 +88,10 @@ async def test_worker_crash_after_persistence_before_ack(dsns, admin):
         await asyncio.wait_for(persisted.wait(), 10)
         result = await s.api.last_reply(cid)
         await s.stop_worker("w1", crash=True)
+        for _ in range(50):  # the broker requeues it once it notices the connection is gone
+            if await ready_messages(s) == 1:
+                break
+            await asyncio.sleep(0.1)
         assert await ready_messages(s) == 1  # never acked
         await s.start_worker("w2")
         for _ in range(50):

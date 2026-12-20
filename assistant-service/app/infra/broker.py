@@ -13,8 +13,7 @@ Topology (declared when declare_topology is true; otherwise operations own it):
 Delivery limits on RabbitMQ 4.3 (verified on 4.3.9): basic.reject with requeue
 and a consumer that disappears with the message unacked count toward
 x-delivery-limit; basic.nack with requeue does not. Delivery.retry() therefore
-uses basic.reject. Delivery.release() (basic.nack) is used only on the
-dead-letter queue, which has no limit.
+uses basic.reject.
 """
 
 import asyncio
@@ -74,11 +73,6 @@ class Delivery:
     async def drop(self) -> None:
         """Dead-letter now (malformed message)."""
         await self._message.reject(requeue=False)
-
-    async def release(self) -> None:
-        """Requeue without counting (dead-letter queue only)."""
-        await self._message.nack(requeue=True)
-
 
 class Broker:
     def __init__(self, url: str, exchange: str, queue: str, delivery_limit: int, confirm_timeout_s: float = 10):

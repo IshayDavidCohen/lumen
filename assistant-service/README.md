@@ -40,7 +40,7 @@ Then start Lumen with `VITE_ASSISTANT_MOCK=false VITE_ASSISTANT_BASE_URL=http://
 
 ## Run the tests
 
-Dependencies are locked in `uv.lock` and installed only inside the image. The database tests need a superuser on a **disposable** PostgreSQL. They drop and recreate the `assistant_*` and `synthetic_outbox_publisher` roles and an `assistant_test` database, so do not point them at the compose database or anything shared. The end-to-end tests also need a disposable RabbitMQ 4.3 (each test declares and deletes its own queues). Without `ASSISTANT_TEST_ADMIN_URL`, database tests skip; without `ASSISTANT_TEST_AMQP_URL` too, end-to-end tests skip.
+Dependencies are locked in `uv.lock` and installed only inside the image. The database tests need a superuser on a **disposable** PostgreSQL. They drop and recreate the `assistant_*` and `synthetic_outbox_publisher` roles and an `assistant_test` database, so do not point them at the compose database or anything shared. With either test URL set, the run refuses to start unless `ASSISTANT_TEST_DISPOSABLE=yes` confirms the servers are disposable. The end-to-end tests also need a disposable RabbitMQ 4.3 (each test declares and deletes its own queues). Without `ASSISTANT_TEST_ADMIN_URL`, database tests skip; without `ASSISTANT_TEST_AMQP_URL` too, end-to-end tests skip.
 
 ```sh
 docker build --target dev -t lumen-assistant-service:dev assistant-service
@@ -50,6 +50,7 @@ docker run -d --name assistant-test-mq --network assistant-test rabbitmq:4.3.9-a
 docker run --rm --network assistant-test -v "$PWD":/repo:ro \
   -e ASSISTANT_TEST_ADMIN_URL=postgresql://postgres:postgres@assistant-test-db/postgres \
   -e ASSISTANT_TEST_AMQP_URL=amqp://guest:guest@assistant-test-mq/ \
+  -e ASSISTANT_TEST_DISPOSABLE=yes \
   lumen-assistant-service:dev pytest
 ```
 
