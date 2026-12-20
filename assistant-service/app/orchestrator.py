@@ -17,6 +17,7 @@ Every terminal write is guarded in the store, so nothing lands after cancellatio
 import asyncio
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pydantic import ValidationError
@@ -32,7 +33,7 @@ from .executor import Executor, Result, SqlFailed
 from .model import ModelProvider, ProviderError
 from .protocol import ALLOWED_ACTIONS, Artifact, ExecuteSql, FinalAnswer, ModelFigure, QueryAndPlot, parse_action
 from .sql_guard import SqlRejected, check_sql
-from .store import Job, Store
+from .store import UNAVAILABLE, Job, Store
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +41,10 @@ STAGES = {"normal": "Writing answer", "graph": "Building chart", "analyze": "Que
 INCOMPLETE = "This answer is incomplete: the investigation stopped before it finished."
 SUMMARY = ("budget exhausted. Do not query again. Reply with final_answer: summarize only the evidence "
            "in the observations above and say what remains unknown.")
+
+
+class Lost(Exception):
+    """Ownership lost: cancelled, failed by the sweep, or lease expired."""
 
 
 class Failed(Exception):
@@ -102,22 +107,58 @@ class Orchestrator:
         self._settings = settings
 
     async def run(self, job: Job) -> None:
-        """Runs to a terminal state. CancelledError propagates (the cancel request already wrote the state)."""
+        """Runs to a terminal state, unless ownership is lost. Every write is fenced
+        (store.py), so after a cancellation or an expired lease nothing is written.
+        CancelledError propagates (the worker's monitor, or a shutdown)."""
         try:
             async with asyncio.timeout(self._settings.execution_deadline_s):
                 content, trace = await self._investigate(job)
+        except Lost:
+            log.info("execution %s: no longer owned, stopping", job.execution_id)
+            return
         except TimeoutError:
-            await self._store.fail(job.execution_id, f"Timed out after {self._settings.execution_deadline_s} s. "
-                                   "Coverage is incomplete; try a narrower question.")
+            outcome = ("failed", f"Timed out after {self._settings.execution_deadline_s} s. "
+                       "Coverage is incomplete; try a narrower question.")
         except (Failed, ProviderError, ScopeError) as exc:
-            await self._store.fail(job.execution_id, str(exc))
+            outcome = ("failed", str(exc))
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("execution %s failed", job.execution_id)
-            await self._store.fail(job.execution_id, "Something went wrong while preparing the reply.")
+            outcome = ("failed", "Something went wrong while preparing the reply.")
         else:
-            await self._store.complete(job.execution_id, content, trace)
+            await self._persist(job, "completed", lambda: self._store.complete(job, content, trace))
+            return
+        await self._persist(job, "failed", lambda: self._store.fail(job, outcome[1]))
+
+    async def _persist(self, job: Job, status: str, write: Callable[[], Awaitable[bool]]) -> bool:
+        """The terminal write, retried with backoff on transient database errors
+        (up to persist_attempts) without repeating any inference: the response is
+        already computed. Each attempt is fenced, so it lands only while this
+        claim still owns a live lease; cancellation and expiry still win. A
+        write whose commit outcome is unknown is resolved with store.written()."""
+        s = self._settings
+        for attempt in range(s.persist_attempts):
+            try:
+                if await write():
+                    return True
+                # Fenced out, or an earlier attempt committed after all.
+                return await self._store.written(job, status)
+            except UNAVAILABLE as exc:
+                if attempt + 1 == s.persist_attempts:
+                    log.error("execution %s: result not saved after %d attempts (%s); the sweep will fail it",
+                              job.execution_id, s.persist_attempts, type(exc).__name__)
+                    return False
+                delay = min(s.retry_backoff_max_s, s.retry_backoff_initial_s * 2 ** attempt)
+                log.warning("execution %s: saving the result failed (%s); retrying in %.1f s",
+                            job.execution_id, type(exc).__name__, delay)
+                await asyncio.sleep(delay)
+        return False
+
+    async def _check(self, job: Job) -> None:
+        """Between analytical operations: stop if cancelled or the lease is gone."""
+        if not await self._store.owns(job):
+            raise Lost
 
     async def _scope(self, job: Job) -> Scope:
         readable = await self._authz.readable(job.owner_id, job.batch_ids)
@@ -134,7 +175,8 @@ class Orchestrator:
         turns = await self._store.history(job)
         context = prompt.build_context(job.mode, job.request, scope, turns, run.sql_left, run.calls_left)
         run.messages = prompt.initial_messages(context)
-        await self._store.set_stage(job.execution_id, STAGES[job.mode])
+        if not await self._store.set_stage(job, STAGES[job.mode]):
+            raise Lost
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._settings.execution_deadline_s
 
@@ -145,6 +187,7 @@ class Orchestrator:
                 run.summarizing = True
                 run.calls_left = min(run.calls_left, 1)
                 run.messages.append({"role": "user", "content": prompt.service(SUMMARY)})
+            await self._check(job)
             timeout = max(1.0, min(self._settings.model_timeout_s, deadline - loop.time()))
             text = await self._provider.complete(run.messages, timeout=timeout)
             run.calls_left -= 1
@@ -206,6 +249,7 @@ class Orchestrator:
             run.reject(f"This query already ran as {run.ran[checked.normalized]}. Use that result.", stall=True)
             return None
         result_id = f"r{len(run.results) + 1}"
+        await self._check(run.job)
         try:
             result = await self._executor.run(checked, run.scope, result_id)
         except SqlFailed as exc:

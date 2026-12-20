@@ -8,7 +8,9 @@ conversation with every turn hidden is listed as "Restricted conversation" so
 the user can still delete it.
 
 State transitions are single guarded UPDATEs, so a late write after
-cancellation or a second terminal write changes nothing.
+cancellation or a second terminal write changes nothing. Worker writes are
+fenced: they need the claim token, status 'running' and a lease that has not
+expired by the PostgreSQL clock. An expired worker never regains ownership.
 """
 
 import json
@@ -17,21 +19,28 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from psycopg import errors
+from psycopg import OperationalError, errors
 from psycopg.rows import dict_row
-from psycopg_pool import AsyncConnectionPool
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from .authz import BatchAuthorizer
 from .config import Settings
 from .etl_access import existing_batches
+from .outbox import Outbox
 from .prompt import Turn
 from .schemas import Submit
+
+# Transient: the database is down or unreachable, or the connection broke
+# (possibly mid-commit, so the outcome of the last write is unknown).
+UNAVAILABLE = (OperationalError, PoolTimeout)
 
 NEW_TITLE = "New conversation"
 HIDDEN_TITLE = "Untitled conversation"
 RESTRICTED_TITLE = "Restricted conversation"
 ACTIVE = ("queued", "running")
-RESTART_ERROR = "Interrupted by a service restart. Retry to run it again."
+# Shown on the reply. Neither is retried automatically: an investigation may be expensive.
+LEASE_ERROR = "The assistant stopped while preparing this reply. Retry to run it again."
+UNDELIVERABLE_ERROR = "The assistant could not start this reply. Retry to run it again."
 
 
 class NotFound(Exception):
@@ -53,6 +62,7 @@ class Invalid(Exception):
 @dataclass(frozen=True)
 class Job:
     execution_id: str
+    claim_token: uuid.UUID
     conversation_id: str
     owner_id: str
     sequence: int  # the assistant row's
@@ -84,10 +94,12 @@ def _execution(row: dict[str, Any]) -> dict[str, Any]:
 
 
 class Store:
-    def __init__(self, pool: AsyncConnectionPool, authorizer: BatchAuthorizer, settings: Settings):
+    def __init__(self, pool: AsyncConnectionPool, authorizer: BatchAuthorizer, settings: Settings,
+                 outbox: Outbox | None = None):
         self._pool = pool
         self._authz = authorizer
         self._settings = settings
+        self._outbox = outbox  # API only
 
     # ── Conversations ──
 
@@ -252,6 +264,11 @@ class Store:
                             "UPDATE assistant.conversations SET title = %s WHERE id = %s",
                             (title_from(body.content, self._settings.title_max_chars), cid))
                     await cur.execute("UPDATE assistant.conversations SET updated_at = now() WHERE id = %s", (cid,))
+                    # Same transaction: the event exists if and only if the turn does.
+                    await self._outbox.add(conn, exchange=self._settings.rabbitmq_exchange,
+                                           routing_key=self._settings.rabbitmq_queue,
+                                           payload={"execution_id": str(execution_id)},
+                                           message_id=str(execution_id))
             except errors.UniqueViolation:
                 raise Conflict("Another reply is still running in this conversation") from None
         return {"execution_id": str(execution_id), "status": "queued"}, True
@@ -288,57 +305,116 @@ class Store:
 
     # ── Worker side ──
 
-    async def claim(self, execution_id: str) -> Job | None:
-        """queued -> running. None if it was cancelled (or claimed) first."""
+    async def claim(self, execution_id: str, worker_id: str) -> Job | str:
+        """queued -> running with a new claim token and lease. Otherwise the reason
+        there is nothing to run: 'missing', 'terminal', 'running' (live lease
+        elsewhere) or 'expired' (its lease had expired; now failed)."""
+        eid = uuid.UUID(execution_id)
+        token = uuid.uuid4()
         async with self._pool.connection() as conn:
             cur = conn.cursor(row_factory=dict_row)
             await cur.execute(
-                "UPDATE assistant.messages a SET status = 'running', updated_at = now() "
+                "UPDATE assistant.messages a SET status = 'running', worker_id = %s, claim_token = %s, "
+                "  lease_expires_at = clock_timestamp() + make_interval(secs => %s), updated_at = now() "
                 "FROM assistant.messages u, assistant.conversations c "
                 "WHERE a.execution_id = %s AND a.role = 'assistant' AND a.status = 'queued' "
                 "AND u.execution_id = a.execution_id AND u.role = 'user' AND c.id = a.conversation_id "
                 "RETURNING a.conversation_id, a.sequence, a.mode, a.batch_ids, u.content->>'text' AS request, c.owner_id",
-                (uuid.UUID(execution_id),))
+                (worker_id, token, self._settings.lease_s, eid))
             row = await cur.fetchone()
-        if row is None:
-            return None
-        return Job(execution_id=execution_id, conversation_id=str(row["conversation_id"]), owner_id=row["owner_id"],
-                   sequence=row["sequence"], mode=row["mode"], batch_ids=row["batch_ids"], request=row["request"])
+            if row is not None:
+                return Job(execution_id=execution_id, claim_token=token, conversation_id=str(row["conversation_id"]),
+                           owner_id=row["owner_id"], sequence=row["sequence"], mode=row["mode"],
+                           batch_ids=row["batch_ids"], request=row["request"])
+            if await self.expire_leases(execution_id):
+                return "expired"
+            await cur.execute(
+                "SELECT status FROM assistant.messages WHERE execution_id = %s AND role = 'assistant'", (eid,))
+            found = await cur.fetchone()
+        if found is None:
+            return "missing"
+        return "running" if found["status"] in ACTIVE else "terminal"
 
-    async def set_stage(self, execution_id: str, stage: str) -> None:
+    _FENCE = ("execution_id = %(eid)s AND role = 'assistant' AND status = 'running' "
+              "AND claim_token = %(token)s AND lease_expires_at > clock_timestamp()")
+
+    @staticmethod
+    def _fence(job: Job, **values: Any) -> dict[str, Any]:
+        return {"eid": uuid.UUID(job.execution_id), "token": job.claim_token, **values}
+
+    async def renew(self, job: Job) -> bool:
+        """Extend a live lease. False once cancelled, failed or expired: never resurrects."""
         async with self._pool.connection() as conn:
-            await conn.execute(
-                "UPDATE assistant.messages SET stage = %s, updated_at = now() "
-                "WHERE execution_id = %s AND role = 'assistant' AND status = 'running'",
-                (stage, uuid.UUID(execution_id)))
+            cur = await conn.execute(
+                "UPDATE assistant.messages SET lease_expires_at = clock_timestamp() + make_interval(secs => %(lease)s) "
+                f"WHERE {self._FENCE}", self._fence(job, lease=self._settings.lease_s))
+            return cur.rowcount == 1
 
-    async def complete(self, execution_id: str, content: dict[str, Any], trace: dict[str, Any]) -> bool:
+    async def owns(self, job: Job) -> bool:
+        """Still running under this claim with a live lease (cancellation check)."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(f"SELECT 1 FROM assistant.messages WHERE {self._FENCE}", self._fence(job))
+            return await cur.fetchone() is not None
+
+    async def set_stage(self, job: Job, stage: str) -> bool:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE assistant.messages SET stage = %(stage)s, updated_at = now() WHERE {self._FENCE}",
+                self._fence(job, stage=stage))
+            return cur.rowcount == 1
+
+    async def complete(self, job: Job, content: dict[str, Any], trace: dict[str, Any]) -> bool:
         async with self._pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
-                "UPDATE assistant.messages SET status = 'completed', stage = NULL, content = %s, trace = %s, "
-                "updated_at = now() WHERE execution_id = %s AND role = 'assistant' AND status = 'running' "
-                "RETURNING conversation_id",
-                (json.dumps(content), json.dumps(trace), uuid.UUID(execution_id)))
+                "UPDATE assistant.messages SET status = 'completed', stage = NULL, content = %(content)s, "
+                f"trace = %(trace)s, updated_at = now() WHERE {self._FENCE} RETURNING conversation_id",
+                self._fence(job, content=json.dumps(content), trace=json.dumps(trace)))
             row = await cur.fetchone()
             if row is not None:
                 await conn.execute("UPDATE assistant.conversations SET updated_at = now() WHERE id = %s", (row[0],))
             return row is not None
 
-    async def fail(self, execution_id: str, error: str) -> bool:
+    async def fail(self, job: Job, error: str) -> bool:
         async with self._pool.connection() as conn:
             cur = await conn.execute(
-                "UPDATE assistant.messages SET status = 'failed', stage = NULL, error = %s, updated_at = now() "
-                "WHERE execution_id = %s AND role = 'assistant' AND status = ANY(%s)",
-                (error, uuid.UUID(execution_id), list(ACTIVE)))
+                "UPDATE assistant.messages SET status = 'failed', stage = NULL, error = %(error)s, updated_at = now() "
+                f"WHERE {self._FENCE}", self._fence(job, error=error))
             return cur.rowcount == 1
 
-    async def recover_orphans(self) -> int:
-        """At startup: no worker owns earlier active replies (single replica)."""
+    async def written(self, job: Job, status: str) -> bool:
+        """Whether this claim's own terminal write already committed: resolves a
+        write whose commit outcome was unknown. Only the claim holder writes a
+        terminal state with its token (the sweep clears the token, cancellation
+        writes 'cancelled'), so a match cannot be someone else's write."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT 1 FROM assistant.messages WHERE execution_id = %s AND role = 'assistant' "
+                "AND claim_token = %s AND status = %s", (uuid.UUID(job.execution_id), job.claim_token, status))
+            return await cur.fetchone() is not None
+
+    async def expire_leases(self, execution_id: str | None = None) -> int:
+        """Fail running executions whose lease has expired (the periodic sweep;
+        with execution_id, just that one). Safe to run concurrently anywhere.
+        Clears the claim token: the stale worker's written() never matches."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "UPDATE assistant.messages SET status = 'failed', stage = NULL, error = %s, claim_token = NULL, "
+                "updated_at = now() "
+                "WHERE role = 'assistant' AND status = 'running' AND lease_expires_at <= clock_timestamp() "
+                "AND (%s::uuid IS NULL OR execution_id = %s::uuid)",
+                (LEASE_ERROR, execution_id, execution_id))
+            return cur.rowcount
+
+    async def fail_undeliverable(self, execution_id: str) -> str:
+        """A dead-lettered event: a queued execution no worker could start fails.
+        Returns 'failed', or 'unchanged' when nothing needed doing (already
+        running, finished or deleted; a running one is the sweep's)."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 "UPDATE assistant.messages SET status = 'failed', stage = NULL, error = %s, updated_at = now() "
-                "WHERE role = 'assistant' AND status = ANY(%s)", (RESTART_ERROR, list(ACTIVE)))
-            return cur.rowcount
+                "WHERE execution_id = %s AND role = 'assistant' AND status = 'queued'",
+                (UNDELIVERABLE_ERROR, uuid.UUID(execution_id)))
+            return "failed" if cur.rowcount == 1 else "unchanged"
 
     async def history(self, job: Job) -> list[Turn]:
         """Earlier turns the user can still read, oldest first, at most prompt_history_turns."""

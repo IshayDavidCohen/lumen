@@ -27,10 +27,14 @@ CMD ["pytest"]
 FROM base AS runtime
 COPY app ./app
 # Migrations and the default (synthetic) catalog. A deployment mounts its own
-# catalog and sets ASSISTANT_CATALOG_PATH. The synthetic seed SQL is not copied.
+# catalog and sets ASSISTANT_CATALOG_PATH. The synthetic seed SQL and the
+# synthetic outbox publisher are not copied.
 COPY deploy ./deploy
 COPY synthetic/catalog.toml ./synthetic/catalog.toml
 RUN useradd --system --uid 10001 assistant
 USER assistant
 EXPOSE 8100
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8100"]
+# One image, two processes:
+#   assistant-api     python -m app.api     (default)
+#   assistant-worker  python -m app.worker
+CMD ["python", "-m", "app.api"]

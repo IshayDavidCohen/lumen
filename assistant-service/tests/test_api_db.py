@@ -1,86 +1,26 @@
-"""End to end through HTTP: routes -> store -> worker -> orchestrator ->
-scripted model -> guard -> executor -> PostgreSQL. Every response body is
-validated against openapi.yaml.
+"""End to end through HTTP and the distributed path: routes -> store + outbox
+-> publisher -> RabbitMQ -> worker -> orchestrator -> scripted model -> guard
+-> executor -> PostgreSQL. Every response body is validated against openapi.yaml.
+Distribution-specific failure cases are in test_distributed.py.
 """
 
 import asyncio
 import uuid
 from contextlib import asynccontextmanager
 
-import httpx
 import pytest
 
-from app.main import create_app, start_services, stop_services
 from app.orchestrator import INCOMPLETE
-from app.store import RESTART_ERROR
-from tests.conftest import make_settings, needs_db
-from tests.test_contract import validator
+from tests.conftest import needs_stack
+from tests.stack import USER1, USER2, stack
 
-pytestmark = needs_db
-
-TERMINAL = {"completed", "failed", "cancelled"}
-USER1, USER2 = "synthetic-user-1", "synthetic-user-2"
-
-
-class Api:
-    def __init__(self, client: httpx.AsyncClient, services):
-        self.client = client
-        self.services = services
-
-    async def call(self, method: str, path: str, schema: str | None, user: str = USER1, **kw) -> httpx.Response:
-        headers = {"X-Lumen-Dev-User": user, **kw.pop("headers", {})}
-        response = await self.client.request(method, path, headers=headers, **kw)
-        if response.status_code >= 400:
-            assert not list(validator("Error").iter_errors(response.json())), response.text
-        elif schema:
-            errors = list(validator(schema).iter_errors(response.json()))
-            assert not errors, [e.message for e in errors]
-        return response
-
-    async def conversation(self, user=USER1) -> str:
-        r = await self.call("POST", "/assistant/conversations", "Conversation", user, json={})
-        assert r.status_code == 201
-        return r.json()["id"]
-
-    async def submit(self, cid, content, mode="graph", batches=("batch-0419",), user=USER1, key=None) -> httpx.Response:
-        return await self.call("POST", f"/assistant/conversations/{cid}/messages", "Execution", user,
-                               json={"mode": mode, "content": content, "batch_ids": list(batches)},
-                               headers={"Idempotency-Key": key or str(uuid.uuid4())})
-
-    async def wait(self, execution_id, user=USER1, timeout=15.0) -> dict:
-        deadline = asyncio.get_running_loop().time() + timeout
-        while True:
-            r = await self.call("GET", f"/assistant/executions/{execution_id}", "Execution", user)
-            if r.json()["status"] in TERMINAL:
-                return r.json()
-            assert asyncio.get_running_loop().time() < deadline, r.json()
-            await asyncio.sleep(0.05)
-
-    async def ask(self, cid, content, mode="graph", batches=("batch-0419",), user=USER1) -> dict:
-        r = await self.submit(cid, content, mode, batches, user)
-        assert r.status_code == 202, r.text
-        return await self.wait(r.json()["execution_id"], user)
-
-    async def session(self, cid, user=USER1) -> dict:
-        r = await self.call("GET", f"/assistant/conversations/{cid}", "Session", user)
-        assert r.status_code == 200
-        return r.json()
-
-    async def last_reply(self, cid, user=USER1) -> dict:
-        return (await self.session(cid, user))["messages"][-1]
+pytestmark = needs_stack
 
 
 @asynccontextmanager
 async def running(dsns, **overrides):
-    settings = make_settings(dsns, **overrides)
-    app = create_app(settings)
-    services = await start_services(settings)
-    app.state.services = services
-    try:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            yield Api(client, services)
-    finally:
-        await stop_services(services)
+    async with stack(dsns, **overrides) as s:
+        yield s.api
 
 
 @pytest.fixture
@@ -183,7 +123,9 @@ async def test_one_active_reply_cancel_and_delete(api):
     for _ in range(2):  # safe to repeat
         cancelled = await api.call("POST", f"/assistant/executions/{eid}/cancel", "Execution")
         assert cancelled.json() == {"execution_id": eid, "status": "cancelled"}
-    await api.services.worker.idle()
+    await api.wait(eid)
+    await asyncio.sleep(0.5)  # the worker stops; nothing late may land
+    assert api.stack.provider().active == 0  # the model request was abandoned
     reply = await api.last_reply(cid)
     assert reply["execution"]["status"] == "cancelled" and reply["content"] == {"text": "", "artifacts": []}
     assert (await api.call("DELETE", f"/assistant/conversations/{cid}", None)).status_code == 204
@@ -201,8 +143,7 @@ async def test_cancel_during_sql_stops_the_query(api, admin):
     else:
         pytest.fail("query never started")
     await api.call("POST", f"/assistant/executions/{eid}/cancel", "Execution")
-    await api.services.worker.idle()
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(1.0)  # the monitor polls every 0.2 s here
     assert admin.execute("SELECT count(*) FROM pg_stat_activity WHERE usename = 'assistant_reader' "
                          "AND state = 'active'").fetchone() == (0,)
     assert admin.execute("SELECT count(*) FROM assistant_scope.grants").fetchone() == (0,)
@@ -214,16 +155,6 @@ async def test_cancel_after_completion_keeps_the_result(api):
     done = await api.ask(cid, "Plot mean latency by iteration")
     r = await api.call("POST", f"/assistant/executions/{done['execution_id']}/cancel", "Execution")
     assert r.json()["status"] == "completed"
-
-
-async def test_restart_marks_orphaned_replies_failed(dsns):
-    async with running(dsns) as api:
-        cid = await api.conversation()
-        eid = (await api.submit(cid, "#slow")).json()["execution_id"]
-        await asyncio.sleep(0.2)
-        # stop_services cancels the task without writing a state, like a crash
-    async with running(dsns) as api:
-        assert await api.wait(eid) == {"execution_id": eid, "status": "failed", "error": RESTART_ERROR}
 
 
 async def test_deadline(dsns):

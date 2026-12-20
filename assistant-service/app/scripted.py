@@ -166,6 +166,10 @@ class ScriptedProvider:
             raise ProviderError("Simulated model failure (#fail). Retry to recover.")
         if "#slow" in request:
             await asyncio.sleep(3600)
+        if "#wait" in request and not observations:
+            await asyncio.sleep(1.5)  # long enough to restart or crash something meanwhile
+        if "#hold" in request and not observations:
+            await asyncio.sleep(20)  # spans a broker restart
         if "#malformed-always" in request:
             return 'Sure! {"action":"final_answer","content":"x"}'
         if "#malformed" in request and not service:

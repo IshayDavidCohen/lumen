@@ -59,10 +59,10 @@ async def test_missing_analysis_is_simply_not_granted(db, settings):
 
 
 async def test_failed_cleanup_on_a_reused_connection_grants_nothing(dsns, monkeypatch):
-    from app.db import open_database
+    from app.db import open_worker_database
 
     settings = make_settings(dsns, max_concurrent_executions=1)  # one reader connection: always reused
-    db = await open_database(settings)
+    db = await open_worker_database(settings)
     try:
         executor = await ready(db, settings)
 
@@ -97,10 +97,10 @@ async def test_concurrent_users_never_see_each_others_rows(db, settings):
 
 
 async def test_row_limit_truncates_without_reading_everything(dsns):
-    from app.db import open_database
+    from app.db import open_worker_database
 
     settings = make_settings(dsns, query_max_rows=4)
-    db = await open_database(settings)
+    db = await open_worker_database(settings)
     try:
         executor = await ready(db, settings)
         result = await executor.run(checked("SELECT iteration, latency_ms FROM analysis_a"),
@@ -113,10 +113,10 @@ async def test_row_limit_truncates_without_reading_everything(dsns):
 
 
 async def test_byte_limit_truncates(dsns):
-    from app.db import open_database
+    from app.db import open_worker_database
 
     settings = make_settings(dsns, query_max_bytes=40)
-    db = await open_database(settings)
+    db = await open_worker_database(settings)
     try:
         executor = await ready(db, settings)
         result = await executor.run(checked("SELECT batch_id, latency_ms FROM analysis_a"),
@@ -127,10 +127,10 @@ async def test_byte_limit_truncates(dsns):
 
 
 async def test_statement_timeout(dsns):
-    from app.db import open_database
+    from app.db import open_worker_database
 
     settings = make_settings(dsns, query_timeout_ms=300)
-    db = await open_database(settings)
+    db = await open_worker_database(settings)
     try:
         executor = await ready(db, settings)
         started = time.monotonic()

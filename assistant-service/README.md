@@ -1,16 +1,18 @@
 # Lumen Assistant service
 
-FastAPI service behind Lumen's `/assistant` page: conversation history, model calls, read-only SQL limited to the selected runs, and chart binding. It deploys on its own and is not part of the Vite build.
+The service behind Lumen's `/assistant` page: conversation history, model calls, read-only SQL limited to the selected runs, and chart binding. It deploys on its own and is not part of the Vite build. One image runs two processes: **assistant-api** (HTTP, storage, outbox) and **assistant-worker** (RabbitMQ consumer, orchestration, SQL, charts).
 
-The specification lives in [`../Lumen-Assistant-M0/lumen-assistant/`](../Lumen-Assistant-M0/lumen-assistant/AGENTS.md). The HTTP contract is [`openapi.yaml`](../Lumen-Assistant-M0/lumen-assistant/openapi.yaml), the model contract is [`LLM_PROTOCOL.md`](../Lumen-Assistant-M0/lumen-assistant/LLM_PROTOCOL.md), and the isolation design is in [`ARCHITECTURE.md`](../Lumen-Assistant-M0/lumen-assistant/ARCHITECTURE.md#database-isolation).
+The specification lives in [`../Lumen-Assistant-M0/lumen-assistant/`](../Lumen-Assistant-M0/lumen-assistant/AGENTS.md). The HTTP contract is [`openapi.yaml`](../Lumen-Assistant-M0/lumen-assistant/openapi.yaml), the model contract is [`LLM_PROTOCOL.md`](../Lumen-Assistant-M0/lumen-assistant/LLM_PROTOCOL.md), and the isolation and distribution design is in [`ARCHITECTURE.md`](../Lumen-Assistant-M0/lumen-assistant/ARCHITECTURE.md#database-isolation).
 
-## Status: M2 (synthetic PostgreSQL, scripted model)
+## Status: M2.5 (synthetic PostgreSQL, RabbitMQ, scripted model)
 
 | Path | What it is |
 |---|---|
-| `app/main.py` | The eight routes. Without database settings they validate input, then answer `503` |
-| `app/store.py` | Conversations and messages, idempotency, one active reply, guarded state transitions, revoked-access filtering |
-| `app/worker.py` | Bounded in-process worker, cancellation, restart recovery (single replica) |
+| `app/main.py`, `app/api.py` | **assistant-api**: the eight routes. Without `ASSISTANT_API_DATABASE_URL` they validate input, then answer `503` |
+| `app/worker.py` | **assistant-worker**: consumes `assistant.executions`, claims with a lease, cancellation monitor, expiry sweep, dead letters |
+| `app/store.py` | Conversations and messages, idempotency, one active reply, outbox write on submit, fenced execution state transitions, revoked-access filtering |
+| `app/broker.py` | The only module that imports aio-pika: topology, consuming, confirmed mandatory publishing |
+| `app/outbox.py` | Outbox adapter used by the submit transaction. Replaced by the existing production outbox in M5 |
 | `app/orchestrator.py` | The bounded loop: budgets, reserved summary call, format repairs, repeat detection, coverage disclosure |
 | `app/prompt.py`, `app/prompts/system.md` | Prompt assembly: instructions apart from data |
 | `app/model.py` | Provider interface and the OpenAI-compatible HTTP provider (unverified against the on-prem model) |
@@ -23,8 +25,8 @@ The specification lives in [`../Lumen-Assistant-M0/lumen-assistant/`](../Lumen-A
 | `app/charts.py` | `$column` and `group` binding, Plotly subset, chart limits |
 | `app/migrate.py` | Applies `deploy/migrations` and generates the scope views from the catalog |
 | `deploy/` | **Deployment SQL**: `roles.sql` (run once by a DBA), `migrations/` |
-| `synthetic/` | **Local and tests only**: fake ETL tables and ownership (`etl.sql`), the synthetic catalog, compose init |
-| `compose.yaml` | Local stack: synthetic PostgreSQL 17, migrations, the service |
+| `synthetic/` | **Local and tests only**: fake ETL tables and ownership (`etl.sql`), the synthetic catalog, the outbox stand-in (`outbox.sql`, `outbox_publisher.py`), compose init |
+| `compose.yaml` | Local stack: synthetic PostgreSQL 17, RabbitMQ 4.3.9, migrations, assistant-api, assistant-worker, outbox publisher |
 
 ## Run locally
 
@@ -32,20 +34,26 @@ The specification lives in [`../Lumen-Assistant-M0/lumen-assistant/`](../Lumen-A
 docker compose -f assistant-service/compose.yaml up --build
 ```
 
+Add workers with `--scale assistant-worker=2`. RabbitMQ's management UI is not included; `docker compose exec rabbitmq rabbitmqctl list_queues name messages messages_unacknowledged` shows the queues.
+
 Then start Lumen with `VITE_ASSISTANT_MOCK=false VITE_ASSISTANT_BASE_URL=http://localhost:8100`. Batches can stay mocked with `VITE_MOCK=true`. The caller is `synthetic-user-1` unless the `X-Lumen-Dev-User` header names `synthetic-user-2`. The synthetic user 1 can read batch-0419, batch-0420 and batch-0422, and user 2 can read batch-0421.
 
 ## Run the tests
 
-Dependencies are locked in `uv.lock` and installed only inside the image. The database tests need a superuser on a **disposable** PostgreSQL. They drop and recreate the `assistant_*` roles and an `assistant_test` database, so do not point them at the compose database or anything shared. Without `ASSISTANT_TEST_ADMIN_URL`, they skip.
+Dependencies are locked in `uv.lock` and installed only inside the image. The database tests need a superuser on a **disposable** PostgreSQL. They drop and recreate the `assistant_*` and `synthetic_outbox_publisher` roles and an `assistant_test` database, so do not point them at the compose database or anything shared. The end-to-end tests also need a disposable RabbitMQ 4.3 (each test declares and deletes its own queues). Without `ASSISTANT_TEST_ADMIN_URL`, database tests skip; without `ASSISTANT_TEST_AMQP_URL` too, end-to-end tests skip.
 
 ```sh
 docker build --target dev -t lumen-assistant-service:dev assistant-service
 docker network create assistant-test
 docker run -d --name assistant-test-db --network assistant-test -e POSTGRES_PASSWORD=postgres postgres:17-alpine
+docker run -d --name assistant-test-mq --network assistant-test rabbitmq:4.3.9-alpine
 docker run --rm --network assistant-test -v "$PWD":/repo:ro \
   -e ASSISTANT_TEST_ADMIN_URL=postgresql://postgres:postgres@assistant-test-db/postgres \
+  -e ASSISTANT_TEST_AMQP_URL=amqp://guest:guest@assistant-test-mq/ \
   lumen-assistant-service:dev pytest
 ```
+
+`test_broker_restart.py` restarts the RabbitMQ container for real and is opt-in: add `--hostname assistant-test-mq` to the broker's `docker run` (RabbitMQ keeps its data per node name), then pass `-v /var/run/docker.sock:/var/run/docker.sock --group-add "$(stat -c %g /var/run/docker.sock)" -e ASSISTANT_TEST_BROKER_CONTAINER=assistant-test-mq` to the test run. Mounting the Docker socket gives the test container control of Docker, so use it only on a development machine.
 
 Run from the Lumen repository root: the contract test reads `openapi.yaml` and `services/fixtures/assistant/`.
 
@@ -54,23 +62,28 @@ Run from the Lumen repository root: the contract test reads `openapi.yaml` and `
 | `test_isolation_db.py` | **Database-enforced** isolation, run as `assistant_reader` with no application code in the path |
 | `test_sql_guard.py` | **Application-enforced** SQL restrictions, no database |
 | `test_executor_db.py` | Both layers through the executor: failed cleanup on a reused connection, concurrent users, cancellation, limits, startup check |
-| `test_api_db.py` | End to end over HTTP: the demonstration, idempotency, cancellation, restart, authorization, revocation, model failures |
+| `test_api_db.py` | End to end over HTTP through the outbox, RabbitMQ and a worker: the demonstration, idempotency, cancellation, authorization, revocation, model failures |
+| `test_distributed.py` | Distribution: API restart, bounded retries when saving the result (real outage, ambiguous commit, cancellation, expiry), worker crashes before completion and before the ack, duplicate deliveries, broker down at submission, outbox recovery, unroutable events, concurrent claims, lease expiry and fencing, cancellation while queued and during inference, several workers, database outages |
+| `test_broker_restart.py` | A real RabbitMQ restart with executions running, queued in RabbitMQ and still in the outbox (opt-in) |
 | `test_contract.py`, `test_protocol.py`, `test_charts.py`, `test_prompt_model.py` | Contract, protocol, chart binding, prompt, HTTP provider |
 
 ## Deploy
 
-1. A DBA runs `deploy/roles.sql` (three roles, two schemas) and grants read access: `etl.batches` and `etl.analysis_metadata` to `assistant_app`, and the approved source tables to `assistant_owner`. `python -m app.migrate --print-source-grants` prints the latter for your catalog.
+1. A DBA runs `deploy/roles.sql` (three roles, two schemas) and grants read access: `etl.batches` and `etl.analysis_metadata` to `assistant_app`, and the approved source tables to `assistant_owner`. `python -m app.migrate --print-source-grants` prints the latter for your catalog. `assistant_app` also needs to append to the existing outbox table (M5).
 2. Write the catalog for the real tables (see `synthetic/catalog.toml`) and set `ASSISTANT_CATALOG_PATH`. Adapt the two queries in `app/etl_access.py` to the real metadata tables.
 3. Run `python -m app.migrate` with `ASSISTANT_OWNER_DATABASE_URL` (runtime image, at deploy time).
-4. Run the service with `ASSISTANT_APP_DATABASE_URL` and `ASSISTANT_READER_DATABASE_URL`. The reader must connect to the primary. At startup the service verifies isolation and refuses generated SQL if it is not enforced. The log says why.
-5. Choose the model: `ASSISTANT_MODEL_PROVIDER=openai` with `ASSISTANT_MODEL_URL`, `ASSISTANT_MODEL_NAME` and optionally `ASSISTANT_MODEL_API_KEY` and `ASSISTANT_MODEL_JSON_MODE`. Replace `app/authz.py`'s authorizer for production identity.
+4. RabbitMQ 4.3 or later with quorum queues. Either let the worker declare the topology (default), or have operations declare it and set `ASSISTANT_DECLARE_TOPOLOGY=false`; the required arguments are in `app/broker.py` and ARCHITECTURE.md. RabbitMQ's `consumer_timeout` (30 min by default) must exceed `ASSISTANT_EXECUTION_DEADLINE_S` plus `ASSISTANT_RETRY_HOLD_S`.
+5. Run **assistant-api** (`python -m app.api`, the image default) with `ASSISTANT_API_DATABASE_URL`. It needs no reader, broker or model credentials.
+6. Run **assistant-worker** (`python -m app.worker`) with `ASSISTANT_WORKER_DATABASE_URL`, `ASSISTANT_READER_DATABASE_URL` and `ASSISTANT_RABBITMQ_URL`. The reader must connect to the primary. At startup the worker verifies isolation and refuses generated SQL if it is not enforced. The log says why. Run as many replicas as needed; each takes `ASSISTANT_MAX_CONCURRENT_EXECUTIONS` (default 4) at a time.
+7. Choose the model (worker): `ASSISTANT_MODEL_PROVIDER=openai` with `ASSISTANT_MODEL_URL`, `ASSISTANT_MODEL_NAME` and optionally `ASSISTANT_MODEL_API_KEY` and `ASSISTANT_MODEL_JSON_MODE`. Replace `app/authz.py`'s authorizer for production identity.
+8. Point the existing outbox publisher at the assistant's events, and replace `SyntheticOutbox` in `app/outbox.py` with the production adapter (M5).
 
-Single replica only: on startup, replies left running are marked failed.
+Lease and retry settings (worker): `ASSISTANT_LEASE_S` (30), `ASSISTANT_LEASE_RENEW_S` (10), `ASSISTANT_CANCEL_POLL_S` (1), `ASSISTANT_SWEEP_INTERVAL_S` (10), `ASSISTANT_DELIVERY_LIMIT` (5), `ASSISTANT_RETRY_HOLD_S` (120), `ASSISTANT_RETRY_BACKOFF_INITIAL_S` (0.5), `ASSISTANT_RETRY_BACKOFF_MAX_S` (30), `ASSISTANT_PERSIST_ATTEMPTS` (5). Pools: `ASSISTANT_API_POOL_MAX`, `ASSISTANT_WORKER_POOL_MAX` (5 each); the reader pool is `ASSISTANT_MAX_CONCURRENT_EXECUTIONS`.
 
 ## Offline deployment
 
 - Python packages: build with `--build-arg PIP_INDEX_URL=… --build-arg UV_INDEX_URL=…` pointing at the internal PyPI mirror. `uv sync --frozen` installs exactly the hashes in `uv.lock`. Every dependency ships a prebuilt wheel. For pip-only environments, `uv export --frozen --no-dev > requirements.txt` gives a hashed requirements file.
-- Images: `python:3.12-slim-bookworm` and, for local work, `postgres:17-alpine`, mirrored internally.
+- Images: `python:3.12-slim-bookworm` and, for local work, `postgres:17-alpine` and `rabbitmq:4.3.9-alpine`, mirrored internally.
 - Updating dependencies: edit `pyproject.toml`, then run `uv lock` and commit the lockfile.
 
 ## Contract rules

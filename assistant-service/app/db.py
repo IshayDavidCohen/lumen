@@ -1,16 +1,19 @@
-"""Two connection pools with separate credentials (ARCHITECTURE.md, Database isolation).
+"""Connection pools. Each process opens only what it needs, with its own
+credentials (ARCHITECTURE.md, Database isolation).
 
-app:    assistant_app. Conversation storage, grants, context lookup. Autocommit;
-        multi-statement work uses explicit transactions.
-reader: assistant_reader. Generated SQL only. Sized to max_concurrent_executions,
-        which also bounds concurrent queries. The executor manages its
-        transactions explicitly (BEGIN ... ROLLBACK) so cancellation stays simple.
+app:    assistant-api: conversation storage and the outbox.
+        assistant-worker: execution state, grants, context lookup.
+        Autocommit; multi-statement work uses explicit transactions.
+reader: assistant-worker only. assistant_reader, generated SQL only. Sized to
+        max_concurrent_executions, which also bounds concurrent queries. The
+        executor manages its transactions explicitly (BEGIN ... ROLLBACK).
 """
 
 from dataclasses import dataclass
 
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
+from pydantic import SecretStr
 
 from .config import Settings
 
@@ -18,10 +21,11 @@ from .config import Settings
 @dataclass
 class Database:
     app: AsyncConnectionPool
-    reader: AsyncConnectionPool
+    reader: AsyncConnectionPool | None = None
 
     async def close(self) -> None:
-        await self.reader.close()
+        if self.reader is not None:
+            await self.reader.close()
         await self.app.close()
 
 
@@ -29,19 +33,29 @@ async def _autocommit(conn: AsyncConnection) -> None:
     await conn.set_autocommit(True)
 
 
-async def open_database(settings: Settings) -> Database:
-    if not (settings.app_database_url and settings.reader_database_url):
-        raise RuntimeError("ASSISTANT_APP_DATABASE_URL and ASSISTANT_READER_DATABASE_URL are required")
-    app = AsyncConnectionPool(
-        settings.app_database_url.get_secret_value(),
-        min_size=1, max_size=settings.app_pool_max, configure=_autocommit, open=False,
-        check=AsyncConnectionPool.check_connection, name="assistant-app",
+async def _pool(url: SecretStr, max_size: int, name: str, settings: Settings) -> AsyncConnectionPool:
+    pool = AsyncConnectionPool(
+        url.get_secret_value(), min_size=1, max_size=max_size, configure=_autocommit, open=False,
+        check=AsyncConnectionPool.check_connection, timeout=settings.pool_timeout_s, name=name,
     )
-    reader = AsyncConnectionPool(
-        settings.reader_database_url.get_secret_value(),
-        min_size=1, max_size=settings.max_concurrent_executions, configure=_autocommit, open=False,
-        check=AsyncConnectionPool.check_connection, name="assistant-reader",
-    )
-    await app.open(wait=True, timeout=15)
-    await reader.open(wait=True, timeout=15)
+    await pool.open(wait=True, timeout=15)
+    return pool
+
+
+async def open_api_database(settings: Settings) -> Database:
+    if not settings.api_database_url:
+        raise RuntimeError("ASSISTANT_API_DATABASE_URL is required")
+    return Database(app=await _pool(settings.api_database_url, settings.api_pool_max, "assistant-api", settings))
+
+
+async def open_worker_database(settings: Settings) -> Database:
+    if not (settings.worker_database_url and settings.reader_database_url):
+        raise RuntimeError("ASSISTANT_WORKER_DATABASE_URL and ASSISTANT_READER_DATABASE_URL are required")
+    app = await _pool(settings.worker_database_url, settings.worker_pool_max, "assistant-worker", settings)
+    try:
+        reader = await _pool(settings.reader_database_url, settings.max_concurrent_executions,
+                             "assistant-reader", settings)
+    except BaseException:
+        await app.close()
+        raise
     return Database(app=app, reader=reader)

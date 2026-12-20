@@ -1,7 +1,13 @@
-"""FastAPI app: the eight operations of openapi.yaml.
+"""assistant-api: the eight operations of openapi.yaml.
 
-Without database settings (ASSISTANT_APP_DATABASE_URL, ASSISTANT_READER_DATABASE_URL)
-the app still starts: routes validate input and identity, then answer 503.
+    python -m app.api
+
+Persists conversations and messages, writes the execution event through the
+outbox in the submit transaction, and records cancellation. It never runs an
+execution and needs neither reader nor model credentials (app/worker.py does).
+
+Without ASSISTANT_API_DATABASE_URL the app still starts: routes validate input
+and identity, then answer 503.
 """
 
 from collections.abc import AsyncIterator
@@ -16,16 +22,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .authz import make_authorizer
-from .catalog import load_catalog
 from .config import Settings, get_settings
-from .db import Database, open_database
-from .executor import Executor
+from .db import Database, open_api_database
 from .identity import CurrentUser
-from .model import ModelProvider, make_provider
-from .orchestrator import Orchestrator
+from .outbox import make_outbox
 from .schemas import Conversation, Create, Error, Execution, Rename, Session, Submit
 from .store import Conflict, Forbidden, Invalid, NotFound, Store
-from .worker import Worker
 
 ERRORS = {"default": {"model": Error, "description": "Error"}}
 STATUS = {NotFound: 404, Forbidden: 403, Conflict: 409, Invalid: 422}
@@ -35,9 +37,6 @@ STATUS = {NotFound: 404, Forbidden: 403, Conflict: 409, Invalid: 422}
 class Services:
     db: Database
     store: Store
-    executor: Executor
-    worker: Worker
-    provider: ModelProvider
 
 
 def _error(status_code: int, message: str) -> JSONResponse:
@@ -46,24 +45,12 @@ def _error(status_code: int, message: str) -> JSONResponse:
 
 
 async def start_services(settings: Settings) -> Services:
-    db = await open_database(settings)
-    catalog = load_catalog(str(settings.catalog_path))
-    authorizer = make_authorizer(settings, db.app)
-    store = Store(db.app, authorizer, settings)
-    executor = Executor(db, settings)
-    await executor.verify_isolation(catalog)
-    provider = make_provider(settings)
-    orchestrator = Orchestrator(store, db, executor, provider, authorizer, catalog, settings)
-    worker = Worker(store, orchestrator, settings.max_concurrent_executions)
-    await worker.start()
-    return Services(db=db, store=store, executor=executor, worker=worker, provider=provider)
+    db = await open_api_database(settings)
+    store = Store(db.app, make_authorizer(settings, db.app), settings, make_outbox(settings))
+    return Services(db=db, store=store)
 
 
 async def stop_services(services: Services) -> None:
-    await services.worker.stop()
-    close = getattr(services.provider, "close", None)
-    if close is not None:
-        await close()
     await services.db.close()
 
 
@@ -82,7 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.services = None
-        if settings.app_database_url and settings.reader_database_url:
+        if settings.api_database_url:
             app.state.services = await start_services(settings)
         try:
             yield
@@ -90,7 +77,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if app.state.services is not None:
                 await stop_services(app.state.services)
 
-    app = FastAPI(title="Lumen Assistant", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Lumen Assistant", version="0.4.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),
@@ -154,16 +141,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: CurrentUser,
         request: Request,
     ):
-        """Persist the user message and a pending reply atomically, then start the execution.
+        """Persist the user message, a queued reply and the outbox event in one
+        transaction; 202 after it commits. The outbox publisher delivers the event.
 
         An Idempotency-Key already used in the conversation returns that execution
         (same body) or 422 (different mode, content or batch_ids), as batch notes do.
         409 if another execution is active.
         """
-        svc = services(request)
-        execution, created = await svc.store.submit(user, conversation_id, body, idempotency_key)
-        if created:
-            svc.worker.enqueue(execution["execution_id"])
+        execution, _ = await services(request).store.submit(user, conversation_id, body, idempotency_key)
         return execution
 
     @app.get("/assistant/executions/{execution_id}", operation_id="getExecution",
@@ -174,11 +159,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/assistant/executions/{execution_id}/cancel", operation_id="cancelExecution",
               response_model=Execution, responses=ERRORS)
     async def cancel_execution(execution_id: str, user: CurrentUser, request: Request):
-        """Cancelled, or the terminal state it already reached. Safe to repeat."""
-        svc = services(request)
-        execution, cancelled_now = await svc.store.cancel(user, execution_id)
-        if cancelled_now:
-            svc.worker.cancel(execution_id)
+        """Cancelled, or the terminal state it already reached. Safe to repeat.
+        PostgreSQL is the authority: the worker's monitor sees it and stops."""
+        execution, _ = await services(request).store.cancel(user, execution_id)
         return execution
 
     return app

@@ -31,12 +31,18 @@ class Settings(BaseSettings):
     authorizer: Literal["synthetic"] = "synthetic"
 
     # ── Database ───────────────────────────────────────────────
-    # Two roles, two pools (deploy/roles.sql). No defaults: credentials come
-    # from the environment. Without them the service starts and answers 503.
-    app_database_url: SecretStr | None = None  # assistant_app
-    reader_database_url: SecretStr | None = None  # assistant_reader; must be the primary, not a standby
+    # Each process has its own credentials and pool (deploy/roles.sql). No
+    # defaults: credentials come from the environment.
+    # assistant-api: conversation storage and the outbox. Without it the API
+    # starts and answers 503.
+    api_database_url: SecretStr | None = None  # assistant_app, or a role with the same grants
+    api_pool_max: int = Field(5, gt=0)
+    # assistant-worker: execution state, grants, context lookup.
+    worker_database_url: SecretStr | None = None  # assistant_app, or a role with the same grants
+    worker_pool_max: int = Field(5, gt=0)
+    reader_database_url: SecretStr | None = None  # assistant_reader, worker only; the primary, not a standby
     owner_database_url: SecretStr | None = None  # assistant_owner, python -m app.migrate only
-    app_pool_max: int = Field(5, gt=0)
+    pool_timeout_s: float = Field(10, gt=0)  # waiting for a connection
     # Approved relations: the single source of truth for generated SQL (app/catalog.py).
     catalog_path: Path = Path(__file__).resolve().parent.parent / "synthetic" / "catalog.toml"
 
@@ -73,7 +79,39 @@ class Settings(BaseSettings):
     sql_budget: dict[Mode, int] = {"normal": 0, "graph": 2, "analyze": 8}
     model_call_budget: dict[Mode, int] = {"normal": 2, "graph": 4, "analyze": 12}
     max_format_repairs: int = Field(2, ge=0)
-    max_concurrent_executions: int = Field(4, gt=0)  # per process (bounded local worker)
+    max_concurrent_executions: int = Field(4, gt=0)  # per worker process; also sizes the reader pool
+
+    # ── RabbitMQ (worker; the synthetic outbox publisher) ──────
+    # Exchange (direct) -> queue, routing key = queue name. Dead letters go to
+    # <queue>.dlx -> <queue>.dead. Quorum queues, RabbitMQ 4.3+ (ARCHITECTURE.md).
+    rabbitmq_url: SecretStr | None = None
+    rabbitmq_exchange: str = "assistant"
+    rabbitmq_queue: str = "assistant.executions"
+    declare_topology: bool = True  # False when operations manage the queues
+    worker_prefetch: int = Field(4, gt=0)
+    delivery_limit: int = Field(5, gt=0)  # failed deliveries (reject, crash) before dead-lettering
+
+    # ── Leases and recovery (worker) ───────────────────────────
+    worker_id: str | None = None  # default: hostname-pid
+    lease_s: float = Field(30, gt=0)
+    lease_renew_s: float = Field(10, gt=0)
+    cancel_poll_s: float = Field(1, gt=0)
+    sweep_interval_s: float = Field(10, gt=0)  # fails running executions whose lease expired
+    # Database unavailable while starting an execution: retry in place with
+    # backoff for up to retry_hold_s, then requeue (counts toward delivery_limit).
+    retry_backoff_initial_s: float = Field(0.5, gt=0)
+    retry_backoff_max_s: float = Field(30, gt=0)
+    retry_hold_s: float = Field(120, ge=0)
+    # The terminal write after a transient database error: retried in memory,
+    # never re-running inference, while the lease is valid (and the monitor
+    # stops the run if the lease cannot be renewed).
+    persist_attempts: int = Field(5, gt=0)
+
+    # ── Outbox (API) ───────────────────────────────────────────
+    # The submit transaction writes the execution event through this adapter
+    # (app/outbox.py). synthetic: the local stand-in; production uses the
+    # existing outbox (M5).
+    outbox: Literal["synthetic"] = "synthetic"
 
     # ── Conversations ──────────────────────────────────────────
     title_max_chars: int = Field(80, gt=0)
