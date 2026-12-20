@@ -50,14 +50,36 @@ def test_user_text_stays_inside_the_data_message():
     assert not messages[1]["content"].startswith("SERVICE")
 
 
-def test_history_keeps_only_charts_within_the_current_selection():
-    inside = {"sql": "SELECT 1", "figure": {}, "batch_ids": ["batch-0419"], "note": ""}
-    outside = {"sql": "SELECT 2", "figure": {}, "batch_ids": ["batch-0421"], "note": ""}
-    turns = [Turn("graph", ["batch-0419"], "Plot", "completed", "", [inside, outside]),
+def test_history_carries_charts_and_failed_turns_of_selected_batches():
+    chart = {"sql": "SELECT 1", "figure": {}, "batch_ids": ["batch-0419"], "note": ""}
+    turns = [Turn("graph", ["batch-0419"], "Plot", "completed", "", [chart]),
              Turn("graph", ["batch-0419"], "Again", "failed", "")]
     history = context(turns)["history"]
-    assert history[0]["charts"] == [inside]
+    assert history[0]["charts"] == [chart]
     assert history[1] == {"mode": "graph", "batch_ids": ["batch-0419"], "request": "Again", "reply_status": "failed"}
+
+
+def test_history_drops_entire_out_of_selection_turn():
+    old = Turn("analyze", ["batch-0421"], "old question", "completed", "old answer")
+    kept = Turn("analyze", ["batch-0419"], "current", "completed", "included")
+    assert context([old, kept])["history"] == context([kept])["history"]
+    assert "old question" not in json.dumps(context([old, kept])) and "old answer" not in json.dumps(context([old]))
+
+
+def test_history_follows_the_selection():
+    a = Turn("graph", ["batch-0419"], "A", "completed", "about A")
+    ab = Turn("analyze", ["batch-0419", "batch-0420"], "A+B", "completed", "about A and B")
+    unscoped = Turn("normal", [], "p95?", "completed", "a percentile")
+    only_b = Scope(batches=SCOPE.batches[1:], relations=SCOPE.relations)
+    nothing = Scope(batches=(), relations=SCOPE.relations)
+
+    def requests(scope):
+        body = build_context("analyze", "next", scope, [a, ab, unscoped], 8, 12).split("\n", 1)[1]
+        return [t["request"] for t in json.loads(body)["history"]]
+
+    assert requests(SCOPE) == ["A", "A+B", "p95?"]  # A -> A+B keeps both
+    assert requests(only_b) == ["p95?"]  # A -> B and A+B -> B drop them
+    assert requests(nothing) == ["p95?"]  # selection cleared: unscoped turns only
 
 
 def test_normal_mode_gets_no_relations():

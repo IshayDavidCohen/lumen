@@ -59,14 +59,18 @@ def _relations(scope: Scope) -> list[dict[str, Any]]:
 
 
 def _history(turns: list[Turn], selection: set[str]) -> list[dict[str, Any]]:
+    """Only turns whose batches are all in the current selection, whole or not at
+    all: a reply may repeat anything its own context held, so by induction every
+    turn sent here derives only from data in the current selection."""
     out = []
     for turn in turns:
+        if not set(turn.batch_ids) <= selection:
+            continue
         entry: dict[str, Any] = {"mode": turn.mode, "batch_ids": turn.batch_ids, "request": turn.request}
         if turn.status == "completed":
             entry["reply"] = turn.reply
-            charts = [c for c in turn.charts if set(c["batch_ids"]) <= selection]
-            if charts:
-                entry["charts"] = charts
+            if turn.charts:
+                entry["charts"] = turn.charts
         else:
             entry["reply_status"] = turn.status
         out.append(entry)

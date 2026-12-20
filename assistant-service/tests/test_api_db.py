@@ -5,6 +5,7 @@ Distribution-specific failure cases are in test_distributed.py.
 """
 
 import asyncio
+import json
 import uuid
 from contextlib import asynccontextmanager
 
@@ -289,6 +290,25 @@ async def test_revoked_access_hides_the_whole_turn(api, admin):
     result = await api.ask(cid, "What else?", mode="normal", batches=())
     assert result["status"] == "completed"
     assert (await api.submit(cid, "Plot latency", batches=("batch-0419",))).status_code == 403
+
+
+async def test_switching_batches_keeps_the_earlier_turn_out_of_the_model_context(api, admin):
+    cid = await api.conversation()
+    await api.ask(cid, "What changed? A-only question", mode="analyze", batches=("batch-0419",))
+    seen = []
+    provider = api.stack.provider()
+    original = provider.complete
+
+    async def capture(messages, *, timeout):
+        seen.append(json.dumps(messages))
+        return await original(messages, timeout=timeout)
+
+    provider.complete = capture
+    await api.ask(cid, "What changed?", mode="analyze", batches=("batch-0420",))
+    assert seen and all("A-only question" not in m and "48 ms" not in m for m in seen)
+    admin.execute("DELETE FROM synthetic_auth.batch_access WHERE user_id = %s AND batch_id = 'batch-0419'", (USER1,))
+    session = await api.session(cid)  # the B turn could not have used A: it stays visible
+    assert [m["batch_ids"] for m in session["messages"]] == [["batch-0420"], ["batch-0420"]]
 
 
 async def test_fully_inaccessible_conversation_is_listed_as_restricted_and_deletable(api, admin):

@@ -4,7 +4,7 @@ The provider receives a prompt and returns text. A scripted adapter simulates th
 
 ## Prompt assembly
 
-Include the mode, allowed actions, user request, authorized batch mapping, relevant table schemas and units, compatible recent messages, and compact observations. Treat row values and user text as untrusted data. Keep instructions separate from data. Never include credentials, raw figure arrays or unrelated history. On a batch change, remove stale observations and resolve the new scope before answering.
+Include the mode, allowed actions, user request, authorized batch mapping, relevant table schemas and units, compatible recent messages, and compact observations. Treat row values and user text as untrusted data. Keep instructions separate from data. Never include credentials, raw figure arrays or unrelated history. On a batch change, remove stale observations and resolve the new scope before answering. An earlier turn enters the context only when every batch it used is in the current selection, and then whole (request, reply, chart SQL and figures) or not at all: A then A+B keeps A; A then B, or A+B then B, drops it; clearing the selection keeps only turns that used no batches. Authorized turns stay visible in the conversation either way.
 
 ## Three possible actions
 
