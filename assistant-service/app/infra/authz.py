@@ -15,6 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from ..application.ports import BatchAuthorizer
 from ..config import Settings
+from .database import connection
 
 
 class SyntheticAuthorizer:
@@ -25,7 +26,7 @@ class SyntheticAuthorizer:
         ids = sorted(set(batch_ids))
         if not ids:
             return set()
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             cur = await conn.execute(
                 "SELECT batch_id FROM synthetic_auth.batch_access WHERE user_id = %s AND batch_id = ANY(%s)",
                 (user, ids),

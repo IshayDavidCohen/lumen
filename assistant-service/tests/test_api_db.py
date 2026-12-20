@@ -161,6 +161,36 @@ async def test_the_api_process_opens_no_reader_broker_or_model(dsns):
         await container.close()
 
 
+async def test_an_unavailable_database_is_a_503_not_a_500(dsns, admin):
+    import psycopg
+    from pydantic import SecretStr
+
+    admin.execute("DROP ROLE IF EXISTS assistant_api_test")
+    admin.execute("CREATE ROLE assistant_api_test LOGIN PASSWORD 'api-test' IN ROLE assistant_app")
+    url = psycopg.conninfo.make_conninfo(dsns.app, user="assistant_api_test", password="api-test")
+    try:
+        async with running(dsns, api_database_url=SecretStr(url), pool_timeout_s=0.5) as api:
+            cid = await api.conversation()
+            admin.execute("ALTER ROLE assistant_api_test NOLOGIN")
+            admin.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'assistant_api_test'")
+            for response in (await api.call("GET", "/assistant/conversations", None),
+                             await api.call("GET", f"/assistant/conversations/{cid}", None),
+                             await api.submit(cid, "Plot mean latency by iteration"),
+                             await api.call("POST", "/assistant/conversations", None, json={})):
+                assert response.status_code == 503, response.text
+                assert response.json() == {"code": "SERVER_ERROR",
+                                           "message": "The assistant database is unavailable. Try again shortly."}
+            admin.execute("ALTER ROLE assistant_api_test LOGIN")
+            for _ in range(30):  # the pool reconnects in the background
+                if (await api.call("GET", "/assistant/conversations", None)).status_code == 200:
+                    break
+                await asyncio.sleep(0.2)
+            assert (await api.ask(cid, "Plot mean latency by iteration"))["status"] == "completed"
+    finally:
+        admin.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'assistant_api_test'")
+        admin.execute("DROP ROLE IF EXISTS assistant_api_test")
+
+
 # ── Connection use: one connection per operation (one-slot pools) ──
 
 ONE_SLOT = {"api_pool_max": 1, "worker_pool_max": 1, "pool_timeout_s": 2}

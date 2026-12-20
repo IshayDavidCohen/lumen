@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse
 from .api.routes import router
 from .bootstrap import ApiContainer
 from .config import Settings, get_settings
-from .domain.errors import Conflict, Forbidden, Invalid, NotFound
+from .domain.errors import Conflict, Forbidden, Invalid, NotFound, Unavailable
 
 STATUS = {NotFound: 404, Forbidden: 403, Conflict: 409, Invalid: 422}
 
@@ -69,6 +69,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _error(code, str(exc))
 
         app.add_exception_handler(kind, domain_error)
+
+    @app.exception_handler(Unavailable)
+    async def unavailable(_: Request, exc: Unavailable) -> JSONResponse:
+        # The database is down or unreachable: transient, and the client may retry.
+        return _error(503, "The assistant database is unavailable. Try again shortly.")
 
     app.include_router(router)
     return app

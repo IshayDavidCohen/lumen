@@ -4,6 +4,7 @@ Every query is scoped to the owner. Rows come back as dicts; the conversation
 service (application/conversations.py) applies titles, visibility and response
 shapes. The rules that need the row lock (one active reply, idempotent replay,
 the outbox event with the turn) are enforced here, in one transaction.
+A lost or unreachable database raises Unavailable (database.connection).
 """
 
 import json
@@ -16,6 +17,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from ..domain.errors import Conflict, Invalid, NotFound
 from ..domain.models import ACTIVE
+from .database import connection
 from .etl_access import existing_batches
 from .outbox import Outbox
 
@@ -31,7 +33,7 @@ class ConversationRepository:
 
     async def listed(self, user: str) -> list[dict[str, Any]]:
         """Conversations with at least one message, most recent first; turns: each user turn's batch_ids."""
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             cur = conn.cursor(row_factory=dict_row)
             await cur.execute(
                 "SELECT c.id, c.title, c.title_is_custom, c.updated_at, f.turns "
@@ -45,7 +47,7 @@ class ConversationRepository:
             return await cur.fetchall()
 
     async def create(self, user: str, title: str, custom: bool) -> dict[str, Any]:
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             cur = conn.cursor(row_factory=dict_row)
             await cur.execute(
                 "INSERT INTO assistant.conversations (id, owner_id, title, title_is_custom) VALUES (%s, %s, %s, %s) "
@@ -54,7 +56,7 @@ class ConversationRepository:
 
     async def session(self, user: str, cid: uuid.UUID) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """The conversation and all its messages, in order, each with its execution state."""
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             cur = conn.cursor(row_factory=dict_row)
             await cur.execute(
                 f"SELECT {CONVERSATION} FROM assistant.conversations WHERE id = %s AND owner_id = %s", (cid, user))
@@ -70,7 +72,7 @@ class ConversationRepository:
             return conversation, await cur.fetchall()
 
     async def rename(self, user: str, cid: uuid.UUID, title: str) -> dict[str, Any]:
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             cur = conn.cursor(row_factory=dict_row)
             await cur.execute(
                 "UPDATE assistant.conversations SET title = %s, title_is_custom = true, updated_at = now() "
@@ -81,7 +83,7 @@ class ConversationRepository:
         return row
 
     async def delete(self, user: str, cid: uuid.UUID) -> None:
-        async with self._pool.connection() as conn, conn.transaction():
+        async with connection(self._pool) as conn, conn.transaction():
             cur = await conn.execute(
                 "SELECT 1 FROM assistant.conversations WHERE id = %s AND owner_id = %s FOR UPDATE", (cid, user))
             if await cur.fetchone() is None:
@@ -94,13 +96,13 @@ class ConversationRepository:
             await conn.execute("DELETE FROM assistant.conversations WHERE id = %s", (cid,))
 
     async def owns(self, user: str, cid: uuid.UUID) -> bool:
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             cur = await conn.execute(
                 "SELECT 1 FROM assistant.conversations WHERE id = %s AND owner_id = %s", (cid, user))
             return await cur.fetchone() is not None
 
     async def existing_batches(self, batch_ids: list[str]) -> set[str]:
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             return await existing_batches(conn, batch_ids)
 
     async def submit(self, user: str, cid: uuid.UUID, mode: str, text: str, batch_ids: list[str],
@@ -111,7 +113,7 @@ class ConversationRepository:
         reply is a Conflict; otherwise the user message, the queued reply and the
         outbox event are written together. first_title names an untitled
         conversation on its first turn."""
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             try:
                 async with conn.transaction():
                     cur = conn.cursor(row_factory=dict_row)
@@ -163,7 +165,7 @@ class ConversationRepository:
         return {"execution_id": execution_id, "status": "queued"}, True
 
     async def execution(self, user: str, eid: uuid.UUID) -> dict[str, Any] | None:
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             cur = conn.cursor(row_factory=dict_row)
             await cur.execute(
                 "SELECT a.execution_id, a.status, a.stage, a.error FROM assistant.messages a "
@@ -173,7 +175,7 @@ class ConversationRepository:
 
     async def cancel(self, user: str, eid: uuid.UUID) -> dict[str, Any] | None:
         """The cancelled execution, or None if it was not active (or not the user's)."""
-        async with self._pool.connection() as conn:
+        async with connection(self._pool) as conn:
             cur = conn.cursor(row_factory=dict_row)
             await cur.execute(
                 "UPDATE assistant.messages a SET status = 'cancelled', stage = NULL, updated_at = now() "
