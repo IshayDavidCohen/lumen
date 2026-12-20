@@ -4,7 +4,9 @@ The service behind Lumen's `/assistant` page: conversation history, model calls,
 
 The specification lives in [`../Lumen-Assistant-M0/lumen-assistant/`](../Lumen-Assistant-M0/lumen-assistant/AGENTS.md). The HTTP contract is [`openapi.yaml`](../Lumen-Assistant-M0/lumen-assistant/openapi.yaml), the model contract is [`LLM_PROTOCOL.md`](../Lumen-Assistant-M0/lumen-assistant/LLM_PROTOCOL.md), and the isolation and distribution design is in [`ARCHITECTURE.md`](../Lumen-Assistant-M0/lumen-assistant/ARCHITECTURE.md#database-isolation).
 
-## Status: M2.6 (synthetic PostgreSQL, RabbitMQ, scripted model)
+## Status: M4 (synthetic PostgreSQL, RabbitMQ, scripted model)
+
+M4 regression results, the commands to repeat them and the remaining gaps are in [REGRESSION.md](REGRESSION.md).
 
 | Path | What it is |
 |---|---|
@@ -25,6 +27,7 @@ The specification lives in [`../Lumen-Assistant-M0/lumen-assistant/`](../Lumen-A
 | `app/migrate.py` | Applies `deploy/migrations` and generates the scope views from the catalog |
 | `deploy/` | **Deployment SQL**: `roles.sql` (run once by a DBA), `migrations/` |
 | `synthetic/` | **Local and tests only**: fake ETL tables and ownership (`etl.sql`), the synthetic catalog, the outbox stand-in (`outbox.sql`, `outbox_publisher.py`), compose init |
+| `scripts/live/` | **Local only**: live checks against the running demonstration environment (API and headless browser), see [REGRESSION.md](REGRESSION.md) |
 | `compose.yaml` | Local stack: synthetic PostgreSQL 17, RabbitMQ 4.3.9, migrations, assistant-api, assistant-worker, outbox publisher |
 
 ## Run locally
