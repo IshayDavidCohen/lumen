@@ -19,7 +19,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from psycopg import OperationalError, errors
+from psycopg import AsyncConnection, OperationalError, errors
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
@@ -203,6 +203,12 @@ class Store:
 
     # ── Submission ──
 
+    async def _owns_conversation(self, user: str, cid: uuid.UUID) -> bool:
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT 1 FROM assistant.conversations WHERE id = %s AND owner_id = %s", (cid, user))
+            return await cur.fetchone() is not None
+
     async def _authorize(self, user: str, batch_ids: list[str]) -> None:
         if not batch_ids:
             return
@@ -217,8 +223,16 @@ class Store:
         raise Forbidden(f"You don't have access to {', '.join(sorted(denied))}")
 
     async def submit(self, user: str, conversation_id: str, body: Submit, key: uuid.UUID) -> tuple[dict[str, Any], bool]:
-        """(execution, created). An identical retry returns the original execution, not created."""
+        """(execution, created). An identical retry returns the original execution, not created.
+
+        One connection at a time: ownership, then batch access (the authorizer may
+        not be a database, and must not run under the row lock), then one
+        transaction that re-checks ownership, handles replays and writes the
+        turn and its outbox event together."""
         cid = _uuid(conversation_id)
+        if not await self._owns_conversation(user, cid):
+            raise NotFound("Conversation not found")  # before batch checks: reveals nothing
+        await self._authorize(user, body.batch_ids)
         async with self._pool.connection() as conn:
             try:
                 async with conn.transaction():
@@ -228,8 +242,7 @@ class Store:
                         (cid, user))
                     conversation = await cur.fetchone()
                     if conversation is None:
-                        raise NotFound("Conversation not found")  # before batch checks: reveals nothing
-                    await self._authorize(user, body.batch_ids)
+                        raise NotFound("Conversation not found")  # deleted meanwhile
                     await cur.execute(
                         "SELECT u.mode, u.content->>'text' AS text, u.batch_ids, a.execution_id, a.status, a.stage, a.error "
                         "FROM assistant.messages u JOIN assistant.messages a "
@@ -326,7 +339,7 @@ class Store:
                 return Job(execution_id=execution_id, claim_token=token, conversation_id=str(row["conversation_id"]),
                            owner_id=row["owner_id"], sequence=row["sequence"], mode=row["mode"],
                            batch_ids=row["batch_ids"], request=row["request"])
-            if await self.expire_leases(execution_id):
+            if await self._expire(conn, execution_id):
                 return "expired"
             await cur.execute(
                 "SELECT status FROM assistant.messages WHERE execution_id = %s AND role = 'assistant'", (eid,))
@@ -397,13 +410,17 @@ class Store:
         with execution_id, just that one). Safe to run concurrently anywhere.
         Clears the claim token: the stale worker's written() never matches."""
         async with self._pool.connection() as conn:
-            cur = await conn.execute(
-                "UPDATE assistant.messages SET status = 'failed', stage = NULL, error = %s, claim_token = NULL, "
-                "updated_at = now() "
-                "WHERE role = 'assistant' AND status = 'running' AND lease_expires_at <= clock_timestamp() "
-                "AND (%s::uuid IS NULL OR execution_id = %s::uuid)",
-                (LEASE_ERROR, execution_id, execution_id))
-            return cur.rowcount
+            return await self._expire(conn, execution_id)
+
+    @staticmethod
+    async def _expire(conn: AsyncConnection, execution_id: str | None) -> int:
+        cur = await conn.execute(
+            "UPDATE assistant.messages SET status = 'failed', stage = NULL, error = %s, claim_token = NULL, "
+            "updated_at = now() "
+            "WHERE role = 'assistant' AND status = 'running' AND lease_expires_at <= clock_timestamp() "
+            "AND (%s::uuid IS NULL OR execution_id = %s::uuid)",
+            (LEASE_ERROR, execution_id, execution_id))
+        return cur.rowcount
 
     async def fail_undeliverable(self, execution_id: str) -> str:
         """A dead-lettered event: a queued execution no worker could start fails.

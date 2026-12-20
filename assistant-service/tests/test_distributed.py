@@ -130,6 +130,15 @@ async def test_concurrent_workers_claim_the_same_execution_once(dsns):
         assert {o for o in outcomes if not isinstance(o, Job)} == {"running"}
 
 
+async def test_a_duplicate_claim_needs_no_second_connection(dsns):
+    async with stack(dsns, worker=False, publisher=False, worker_pool_max=1, pool_timeout_s=2) as s:
+        worker = await s.start_worker()
+        cid = await s.api.conversation()
+        eid = (await s.api.submit(cid, GRAPH)).json()["execution_id"]
+        assert isinstance(await worker._store.claim(eid, "first"), Job)
+        assert await worker._store.claim(eid, "second") == "running"  # no pool timeout
+
+
 async def test_multiple_workers_process_independent_conversations(dsns, admin):
     async with stack(dsns, worker=False) as s:
         for name in ("w1", "w2"):

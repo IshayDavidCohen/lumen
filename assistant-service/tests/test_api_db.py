@@ -135,6 +135,43 @@ async def test_only_charts_actually_shown_enter_the_trace(api, admin):
     assert len(trace["charts"]) == 1  # the rejected answer's valid chart was not kept twice
 
 
+# ── Connection use: one connection per operation (one-slot pools) ──
+
+ONE_SLOT = {"api_pool_max": 1, "worker_pool_max": 1, "pool_timeout_s": 2}
+
+
+async def test_submit_and_run_with_one_app_connection_each(dsns):
+    async with running(dsns, **ONE_SLOT) as api:
+        cid = await api.conversation()
+        assert (await api.ask(cid, "Plot mean latency by iteration"))["status"] == "completed"
+        forbidden = await api.submit(cid, "Plot latency", batches=("batch-0421",))
+        assert forbidden.status_code == 403
+        unknown = await api.submit(cid, "Plot latency", batches=("batch-9999",))
+        assert unknown.status_code == 404
+        other = await api.submit(cid, "Plot latency", user=USER2)
+        assert other.status_code == 404  # ownership still first
+
+
+async def test_identical_concurrent_submissions_make_one_execution_and_one_event(dsns, admin):
+    async with running(dsns, api_pool_max=2, pool_timeout_s=2) as api:
+        cid = await api.conversation()
+        key = str(uuid.uuid4())
+        replies = await asyncio.gather(*(api.submit(cid, "Plot mean latency by iteration", key=key) for _ in range(6)))
+        assert {r.status_code for r in replies} == {202}
+        assert len({r.json()["execution_id"] for r in replies}) == 1
+        assert admin.execute("SELECT count(*) FROM synthetic_outbox.events").fetchone() == (1,)
+        await api.wait(replies[0].json()["execution_id"])
+
+
+async def test_concurrent_submissions_beyond_the_pool_size_do_not_starve(dsns):
+    async with running(dsns, api_pool_max=2, pool_timeout_s=2) as api:
+        cids = [await api.conversation() for _ in range(6)]
+        replies = await asyncio.gather(*(api.submit(c, "Plot mean latency by iteration") for c in cids))
+        assert [r.status_code for r in replies] == [202] * 6
+        for r in replies:
+            assert (await api.wait(r.json()["execution_id"], timeout=30))["status"] == "completed"
+
+
 # ── Contract behavior ──
 
 async def test_idempotency_key(api):
