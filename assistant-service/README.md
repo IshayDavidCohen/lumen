@@ -9,7 +9,7 @@ The specification lives in [`../Lumen-Assistant-M0/lumen-assistant/`](../Lumen-A
 | Path | What it is |
 |---|---|
 | `app/main.py`, `app/api/` | **assistant-api** (`python -m app.api`): the eight routes (`routes.py`), HTTP schemas, synthetic identity. Without `ASSISTANT_API_DATABASE_URL` they validate input, then answer `503` |
-| `app/worker.py` | **assistant-worker** (`python -m app.worker`): consumes `assistant.executions`, claims with a lease, cancellation monitor, expiry sweep, dead letters, acknowledgement by outcome |
+| `app/worker/` | **assistant-worker** (`python -m app.worker`, entry point in `__main__.py`): consumes `assistant.executions`, claims with a lease, cancellation monitor, expiry sweep, dead letters, acknowledgement by outcome |
 | `app/bootstrap.py`, `app/dependencies.py` | Composition: `ApiContainer` and `WorkerContainer` build and release each process; routes get the conversation service through `Depends` |
 | `app/domain/` | Shared types (`models.py`), errors, and the catalog of approved relations: the single source of truth for views, guard and prompt |
 | `app/application/conversations.py` | Conversation rules: ownership, batch authorization, titles, visibility after revoked access |

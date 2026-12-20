@@ -99,3 +99,19 @@ def test_backoff_never_overflows():
 
     assert backoff(0, 0.5, 30) == 0.5 and backoff(3, 0.5, 30) == 4
     assert backoff(10_000, 0.5, 30) == 30  # the exponent is bounded before multiplying
+
+
+def test_python_m_app_worker_loads_the_worker_once(monkeypatch):
+    """`python -m app.worker` must not execute the Worker module a second time as __main__."""
+    import asyncio
+    import runpy
+
+    import app.bootstrap
+    import app.worker
+
+    started = []
+    monkeypatch.setattr(asyncio, "run", lambda coro: (started.append(coro.__qualname__), coro.close()))
+    entry = runpy.run_module("app.worker", run_name="__main__")
+    assert started == ["_main"]
+    assert "Worker" not in entry  # the entry point defines nothing of its own to duplicate
+    assert app.bootstrap.Worker is app.worker.Worker

@@ -1,6 +1,6 @@
 """assistant-worker: consumes execution events and runs them.
 
-    python -m app.worker
+    python -m app.worker   (__main__.py)
 
 One message per execution: {"execution_id": "<uuid>"}. PostgreSQL is the source
 of truth; the message only says which execution to look at.
@@ -35,18 +35,17 @@ dead letter is acked only after that transition commits or proves unnecessary.
 import asyncio
 import logging
 import os
-import signal
 import socket
 import time
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
-from .application.orchestrator import Orchestrator
-from .config import Settings, backoff, get_settings
-from .domain.errors import Unavailable
-from .domain.models import LEASE_ERROR, Job, Outcome
-from .infra.broker import Broker, Delivery, parse_execution
-from .infra.execution_repository import ExecutionRepository
+from ..application.orchestrator import Orchestrator
+from ..config import Settings, backoff
+from ..domain.errors import Unavailable
+from ..domain.models import LEASE_ERROR, Job, Outcome
+from ..infra.broker import Broker, Delivery, parse_execution
+from ..infra.execution_repository import ExecutionRepository
 
 log = logging.getLogger(__name__)
 
@@ -268,23 +267,3 @@ class Worker:
         except Exception as exc:
             # Channel gone: the broker redelivers, and the next delivery settles it.
             log.warning("could not settle message: %s", type(exc).__name__)
-
-
-# ── Process ──
-
-async def _main() -> None:
-    from .bootstrap import WorkerContainer
-
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    container = await WorkerContainer.open(get_settings())
-    log.info("worker %s consuming", container.worker.worker_id)
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, stop.set)
-    await stop.wait()
-    await container.close()
-
-
-if __name__ == "__main__":
-    asyncio.run(_main())

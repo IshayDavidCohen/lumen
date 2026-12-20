@@ -5,7 +5,7 @@
 Persists conversations and messages, writes the execution event through the
 outbox in the submit transaction, and records cancellation. It never runs an
 execution and needs neither reader, broker nor model credentials
-(bootstrap.ApiContainer; app/worker.py runs executions).
+(bootstrap.ApiContainer; app/worker/ runs executions).
 
 Without ASSISTANT_API_DATABASE_URL the app still starts: routes validate input
 and identity, then answer 503.
