@@ -248,3 +248,17 @@ def test_routes_call_the_service_and_map_domain_errors():
     assert fake.calls == [("synthetic-user-1", "conv-0001", "graph", body["content"], body["batch_ids"], UUID(key))]
     missing = client.get("/assistant/executions/e-9")
     assert missing.status_code == 404 and missing.json() == {"code": "SERVER_ERROR", "message": "Execution not found"}
+
+
+def test_identity_uses_the_settings_the_app_was_created_with():
+    app = create_app(Settings(synthetic_users=("tester-a", "tester-b"), synthetic_user_header="X-Test-User"))
+    app.dependency_overrides[__import__("app.dependencies").dependencies.conversation_service] = FakeService
+    client = TestClient(app)
+
+    def ask(headers):
+        return client.get("/assistant/executions/e-1", headers=headers)
+
+    assert ask({}).status_code == 404  # tester-a, this app's default user, reaches the service
+    assert ask({"X-Test-User": "tester-b"}).status_code == 404
+    assert ask({"X-Test-User": "synthetic-user-1"}).status_code == 401  # the global default is not accepted
+    assert ask({"X-Lumen-Dev-User": "tester-b"}).status_code == 404  # another header is ignored: default user

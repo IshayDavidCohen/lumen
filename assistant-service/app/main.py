@@ -45,6 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await app.state.container.close()
 
     app = FastAPI(title="Lumen Assistant", version="0.4.0", lifespan=lifespan)
+    app.state.settings = settings  # identity and CORS follow this app's settings, not the process default
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.cors_origins),

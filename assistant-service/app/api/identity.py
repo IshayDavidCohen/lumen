@@ -6,16 +6,15 @@ mechanism is confirmed during on-prem integration (M5) and is not built here.
 The model never supplies an identity.
 """
 
-from typing import Annotated
+from fastapi import HTTPException, Request
 
-from fastapi import Depends, HTTPException, Request
-
-from ..config import Settings, get_settings
+from ..config import Settings
 
 
-def current_user(request: Request, settings: Annotated[Settings, Depends(get_settings)]) -> str:
+def current_user(request: Request) -> str:
+    """The caller, under the settings this app was created with (main.create_app)."""
+    settings: Settings = request.app.state.settings
     user = request.headers.get(settings.synthetic_user_header) or settings.synthetic_users[0]
     if user not in settings.synthetic_users:
         raise HTTPException(status_code=401, detail="Unknown user")
     return user
-
