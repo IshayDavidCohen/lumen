@@ -126,11 +126,16 @@ class ScriptedProvider:
                 return _final(f"I couldn't query the data: {observations[-1].get('error', 'unknown error')}")
             return {"action": "execute_sql", "sql": _latency_sql(excluded_iterations(context["request"]))}
         result = results[-1]
+        if result["row_count"] == 0:
+            return _final("The query returned no rows, so there is nothing to analyze.")
+        artifact = {"type": "plotly", "result_id": result["result_id"], "figure": _figure()}
+        if not result["rows"]:  # rows too large to preview; the chart still binds the full result
+            return _final(f"The result has {result['row_count']} rows, too large to preview here; "
+                          "see the chart.", artifacts=[artifact])
         means: dict[str, dict[int, float]] = {}
         for batch_id, iteration, mean in result["rows"]:
             means.setdefault(batch_id, {})[iteration] = mean
         order = [b for b in context["batches"] if b["batch_id"] in means]
-        artifact = {"type": "plotly", "result_id": result["result_id"], "figure": _figure()}
         if len(order) >= 2:
             a, b = order[0]["batch_id"], order[1]["batch_id"]
             common = sorted(set(means[a]) & set(means[b]))
@@ -186,6 +191,10 @@ class ScriptedProvider:
         if "#literal" in request and not observations:
             return json.dumps({"action": "query_and_plot", "sql": _latency_sql([]),
                                "figure": {"data": [{"type": "bar", "x": [0, 1, 2], "y": [12, 15, 48]}]}})
+        if "#mixed" in request and len(observations) == 1 and "result_id" in observations[0]:
+            good = {"type": "plotly", "result_id": observations[0]["result_id"], "figure": _figure()}
+            bad = {**good, "figure": {"data": [{"type": "bar", "x": "$iteration", "y": "$nope"}]}}
+            return json.dumps(_final("Two charts.", artifacts=[good, bad]))  # rejected, then answered normally
         if "#foreign" in request and not observations:
             return json.dumps(_final("See the chart.", artifacts=[
                 {"type": "plotly", "result_id": "r9", "figure": _figure()}]))

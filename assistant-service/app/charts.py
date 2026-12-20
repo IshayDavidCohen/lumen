@@ -39,6 +39,11 @@ def _column(value: Any, result: Result, key: str) -> str:
     return name
 
 
+def _choice(value: Any, allowed: set[str] | tuple[str, ...]) -> bool:
+    """A model-supplied enum value: text and one of allowed (a list or object is not hashable)."""
+    return isinstance(value, str) and value in allowed
+
+
 def _label(value: Any, where: str) -> dict[str, str]:
     text = value.get("text") if isinstance(value, dict) and set(value) <= {"text"} else value
     if not isinstance(text, str) or len(text) > MAX_LABEL:
@@ -63,11 +68,11 @@ def _layout(layout: dict[str, Any]) -> dict[str, Any]:
         if "title" in spec:
             out[axis]["title"] = _label(spec["title"], f"{axis}.title")
         if "type" in spec:
-            if spec["type"] not in AXIS_TYPES:
+            if not _choice(spec["type"], AXIS_TYPES):
                 raise ChartRejected(f"{axis}.type must be one of {', '.join(sorted(AXIS_TYPES))}")
             out[axis]["type"] = spec["type"]
     if "barmode" in layout:
-        if layout["barmode"] not in BARMODES:
+        if not _choice(layout["barmode"], BARMODES):
             raise ChartRejected(f"barmode must be one of {', '.join(sorted(BARMODES))}")
         out["barmode"] = layout["barmode"]
     if "showlegend" in layout:
@@ -91,6 +96,8 @@ def bind(figure: ModelFigure, result: Result, *, note: str, max_points: int, max
         raise ChartRejected(
             f"{result.result_id} is partial (the query hit a row or byte limit). "
             "Aggregate in SQL or narrow the range before plotting.")
+    if not result.rows:
+        raise ChartRejected(f"{result.result_id} has no rows; there is nothing to plot")
     traces: list[dict[str, Any]] = []
     batch_ids: list[str] = []
     for spec in figure.data:
@@ -98,16 +105,16 @@ def bind(figure: ModelFigure, result: Result, *, note: str, max_points: int, max
         if unknown:
             raise ChartRejected(f"Unsupported trace fields: {', '.join(sorted(unknown))}")
         kind = spec.get("type")
-        if kind not in TRACE_TYPES:
+        if not _choice(kind, TRACE_TYPES):
             raise ChartRejected("Trace type must be bar or scatter")
         base: dict[str, Any] = {"type": kind}
         if "mode" in spec:
-            if kind != "scatter" or spec["mode"] not in SCATTER_MODES:
+            if kind != "scatter" or not _choice(spec["mode"], SCATTER_MODES):
                 raise ChartRejected("mode applies to scatter only: markers, lines or lines+markers")
             base["mode"] = spec["mode"]
         horizontal = False
         if "orientation" in spec:
-            if kind != "bar" or spec["orientation"] not in ("v", "h"):
+            if kind != "bar" or not _choice(spec["orientation"], ("v", "h")):
                 raise ChartRejected("orientation applies to bar only: v or h")
             base["orientation"] = spec["orientation"]
             horizontal = spec["orientation"] == "h"

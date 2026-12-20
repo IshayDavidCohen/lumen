@@ -98,6 +98,43 @@ async def test_clarification_normal_mode_and_missing_data(api):
     assert "no latency measurements" in (await api.last_reply(cid))["content"]["text"]
 
 
+# ── Empty results (deterministic explanation, session stays readable) ──
+
+@pytest.mark.parametrize("mode", ["graph", "analyze"])
+async def test_empty_result_keeps_session_readable(api, mode):
+    cid = await api.conversation()
+    await api.ask(cid, "Plot mean latency by iteration")
+    original = await api.last_reply(cid)
+    result = await api.ask(cid, "Show latency excluding iterations 0, 1 and 2", mode=mode)
+    assert result["status"] == "completed"
+    session = await api.session(cid)
+    assert session["messages"][1] == original
+    content = session["messages"][-1]["content"]
+    assert "no rows" in content["text"].lower() and content["artifacts"] == []
+    assert (await api.ask(cid, "Plot mean latency"))["status"] == "completed"
+    assert len((await api.session(cid))["messages"]) == 6
+
+
+async def test_rows_over_the_preview_byte_limit_still_chart_and_analyze(dsns):
+    async with running(dsns, preview_max_bytes=10) as api:  # the model sees no rows, row_count 6
+        cid = await api.conversation()
+        await api.ask(cid, "Plot mean latency by iteration")
+        assert (await api.last_reply(cid))["content"]["artifacts"][0]["figure"]["data"][0]["y"] == [12.0, 15.0, 48.0]
+        await api.ask(cid, "What changed?", mode="analyze", batches=("batch-0419", "batch-0420"))
+        reply = (await api.last_reply(cid))["content"]
+        assert "no rows" not in reply["text"].lower() and len(reply["artifacts"]) == 1
+
+
+async def test_only_charts_actually_shown_enter_the_trace(api, admin):
+    cid = await api.conversation()
+    result = await api.ask(cid, "What changed? #mixed", mode="analyze", batches=("batch-0419", "batch-0420"))
+    assert result["status"] == "completed"
+    assert len((await api.last_reply(cid))["content"]["artifacts"]) == 1
+    [(trace,)] = admin.execute("SELECT trace FROM assistant.messages WHERE execution_id = %s AND role = 'assistant'",
+                               (result["execution_id"],)).fetchall()
+    assert len(trace["charts"]) == 1  # the rejected answer's valid chart was not kept twice
+
+
 # ── Contract behavior ──
 
 async def test_idempotency_key(api):

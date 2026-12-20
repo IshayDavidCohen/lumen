@@ -31,6 +31,7 @@ from .authz import BatchAuthorizer
 from .etl_access import Scope, ScopeError, relation_types, resolve_scope
 from .executor import Executor, Result, SqlFailed
 from .model import ModelProvider, ProviderError
+from .schemas import Content
 from .protocol import ALLOWED_ACTIONS, Artifact, ExecuteSql, FinalAnswer, ModelFigure, QueryAndPlot, parse_action
 from .sql_guard import SqlRejected, check_sql
 from .store import UNAVAILABLE, Job, Store
@@ -213,14 +214,20 @@ class Orchestrator:
                 await self._query(run, action.sql)
             elif isinstance(action, QueryAndPlot):
                 result = await self._query(run, action.sql, reuse=True)
+                if result is not None and not result.rows:
+                    # Deterministic, no further model call (decision 4).
+                    text = f"No rows matched, so there is nothing to plot. Query: {result.note}"
+                    gaps = run.scope.coverage_gaps(sorted(result.relations | run.relevant))
+                    return self._accepted(run, {"text": _with_coverage(text, gaps), "artifacts": []}, [])
                 if result is not None:
-                    chart = self._chart(run, action.figure, result)
-                    if chart is not None:
-                        return {"text": "", "artifacts": [chart]}, self._trace(run)
+                    bound = self._chart(run, action.figure, result)
+                    if bound is not None and (done := self._accepted(run, {"text": "", "artifacts": [bound[0]]},
+                                                                     [bound[1]])):
+                        return done
             elif isinstance(action, FinalAnswer):
-                content = self._final(run, action)
-                if content is not None:
-                    return content, self._trace(run)
+                done = self._final(run, action)
+                if done is not None:
+                    return done
 
     # ── Actions ──
 
@@ -262,7 +269,9 @@ class Orchestrator:
         run.observe(result.preview(self._settings.preview_max_rows, self._settings.preview_max_bytes))
         return result
 
-    def _chart(self, run: Run, figure: ModelFigure, result: Result) -> dict[str, Any] | None:
+    def _chart(self, run: Run, figure: ModelFigure, result: Result) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """(chart, trace entry), or None after a rejection. The entry is kept only
+        if the reply carrying the chart is accepted."""
         note = result.note
         if run.job.mode != "normal":
             note = " ".join([note, *run.scope.coverage_gaps(sorted(result.relations))])
@@ -272,23 +281,28 @@ class Orchestrator:
         except ChartRejected as exc:
             run.reject(str(exc))
             return None
-        run.charts.append({"sql": result.sql, "figure": figure.model_dump(), "batch_ids": chart["batch_ids"],
-                           "note": chart["note"]})
-        return chart
+        return chart, {"sql": result.sql, "figure": figure.model_dump(), "batch_ids": chart["batch_ids"],
+                       "note": chart["note"]}
 
-    def _final(self, run: Run, action: FinalAnswer) -> dict[str, Any] | None:
+    def _final(self, run: Run, action: FinalAnswer) -> tuple[dict[str, Any], dict[str, Any]] | None:
         if run.job.mode == "normal" and action.artifacts:
             run.reject("Normal mode cannot attach figures.", stall=True)
             return None
-        charts = []
+        charts, entries, omitted = [], [], []
         for artifact in action.artifacts:
-            chart = self._artifact(run, artifact)
-            if chart is None:
+            result = run.results.get(artifact.result_id)
+            if result is not None and not result.rows:
+                omitted.append(f"A chart for {artifact.result_id} was omitted: its query returned no rows.")
+                continue
+            bound = self._artifact(run, artifact, result)
+            if bound is None:
                 if run.summarizing:
+                    omitted.append(f"A chart for {artifact.result_id} was omitted: it could not be drawn.")
                     continue  # last call: answer without the broken figure
                 return None
-            charts.append(chart)
-        text = action.content
+            charts.append(bound[0])
+            entries.append(bound[1])
+        text = " ".join([action.content, *omitted])
         if run.summarizing:
             text = f"{text}\n\n{INCOMPLETE}"
         if run.job.mode != "normal" and run.relevant:
@@ -296,15 +310,27 @@ class Orchestrator:
         content: dict[str, Any] = {"text": text, "artifacts": charts}
         if action.options:
             content["options"] = action.options
-        return content
+        return self._accepted(run, content, entries)
 
-    def _artifact(self, run: Run, artifact: Artifact) -> dict[str, Any] | None:
-        result = run.results.get(artifact.result_id)
+    def _artifact(self, run: Run, artifact: Artifact, result: Result | None) -> tuple[dict[str, Any], dict[str, Any]] | None:
         if result is None:
             known = ", ".join(run.results) or "none"
             run.reject(f"Unknown result {artifact.result_id}. Results from this reply: {known}.")
             return None
         return self._chart(run, artifact.figure, result)
+
+    def _accepted(self, run: Run, content: dict[str, Any],
+                  entries: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """The reply as stored and served: validated against the HTTP Content type
+        first, so a completed reply can never make the conversation unreadable.
+        Only now do its charts enter the trace."""
+        try:
+            Content.model_validate(content)
+        except ValidationError as exc:
+            run.reject(f"The reply is invalid ({_format_error(exc)}).")
+            return None
+        run.charts.extend(entries)
+        return content, self._trace(run)
 
     @staticmethod
     def _trace(run: Run) -> dict[str, Any]:

@@ -70,3 +70,32 @@ def test_point_and_byte_limits():
         chart(figure(), points=5)
     with pytest.raises(ChartRejected, match="bytes"):
         chart(figure(), bytes=100)
+
+
+def test_an_empty_result_is_never_plotted():
+    empty = Result(result_id="r1", sql="SELECT ...", relations=frozenset({"analysis_a"}),
+                   columns=["batch_id", "iteration", "mean_ms"], types=["text", "int4", "float8"],
+                   rows=[], truncated=False, batch_ids=["batch-0419"])
+    with pytest.raises(ChartRejected, match="no rows"):
+        chart(figure(group="$batch_id"), empty)
+
+
+@pytest.mark.parametrize("field,value", [("type", ["bar"]), ("mode", ["lines"]), ("orientation", {"h": 1})])
+def test_non_text_choices_are_rejected_not_crashed(field, value):
+    trace = {"type": "scatter", "x": "$iteration", "y": "$mean_ms", field: value}
+    with pytest.raises(ChartRejected):
+        chart(ModelFigure(data=[trace]))
+
+
+@pytest.mark.parametrize("layout", [{"barmode": ["group"]}, {"xaxis": {"type": ["linear"]}}])
+def test_non_text_layout_choices_are_rejected_not_crashed(layout):
+    with pytest.raises(ChartRejected):
+        chart(ModelFigure(data=[{"type": "bar", "x": "$iteration", "y": "$mean_ms"}], layout=layout))
+
+
+def test_a_row_over_the_preview_byte_limit_is_not_an_empty_result():
+    preview = result().preview(max_rows=50, max_bytes=10)  # every row is longer than 10 bytes
+    assert preview["rows"] == [] and preview["row_count"] == 6  # empty preview, non-empty result
+    empty = Result(result_id="r2", sql="SELECT ...", relations=frozenset(), columns=["n"], types=["int4"],
+                   rows=[], truncated=False, batch_ids=[]).preview(max_rows=50, max_bytes=10)
+    assert empty["rows"] == [] and empty["row_count"] == 0
