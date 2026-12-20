@@ -65,7 +65,7 @@ export interface AssistantChart {
   figure: PlotlyFigure;
   /** Batches the chart's data came from */
   batch_ids: string[];
-  /** Aggregation or sampling note, e.g. "AVG(latency_ms) per iteration" */
+  /** Aggregation or sampling note, written by the service, e.g. "avg(latency_ms) per batch_id, iteration from analysis_a." */
   note: string;
 }
 

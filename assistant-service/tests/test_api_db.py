@@ -139,6 +139,15 @@ async def test_a_first_row_over_the_query_byte_limit_is_never_reported_as_no_row
             assert "first row" in text and reply["artifacts"] == []
 
 
+async def test_a_partial_result_too_large_to_preview_is_not_blamed_on_the_first_row(dsns):
+    async with running(dsns, query_max_rows=2, preview_max_bytes=10) as api:  # partial, and no row previews
+        cid = await api.conversation()
+        await api.ask(cid, "What changed?", mode="analyze", batches=("batch-0419", "batch-0420"))
+        text = (await api.last_reply(cid))["content"]["text"].lower()
+        assert "no rows" not in text and "none rows" not in text and "first row" not in text
+        assert "first 0 of at least 2 rows" in text
+
+
 async def test_only_charts_actually_shown_enter_the_trace(api, admin):
     cid = await api.conversation()
     result = await api.ask(cid, "What changed? #mixed", mode="analyze", batches=("batch-0419", "batch-0420"))

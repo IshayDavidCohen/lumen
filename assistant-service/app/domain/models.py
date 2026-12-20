@@ -160,7 +160,7 @@ class Result:
             "truncated": self.truncated,
         }
         if self.truncated and not self.rows:
-            observation["preview"] = "no rows shown: the first row alone exceeds the result size limit"
+            observation["preview"] = "nothing shown: the first row alone exceeds the result size limit"
         elif len(rows) < len(self.rows):
             observation["preview"] = f"first {len(rows)} of {'at least ' if self.truncated else ''}{len(self.rows)} rows"
         return observation
