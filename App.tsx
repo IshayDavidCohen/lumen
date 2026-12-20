@@ -12,6 +12,7 @@ import IngestPage from "@/app/(app)/ingest/page";
 import DataPage from "@/app/(app)/data/page";
 import DatasetsPage from "@/app/(app)/datasets/page";
 import BatchesPage from "@/app/(app)/batches/page";
+import AssistantPage from "@/app/(app)/assistant/page";
 import TopologyPage from "@/app/(app)/topology/page";
 import SettingsPage from "@/app/(app)/settings/page";
 
@@ -29,6 +30,7 @@ const router = createBrowserRouter([
       { path: "topology", element: <TopologyPage /> },
       { path: "datasets", element: <DatasetsPage /> },
       { path: "batches", element: <BatchesPage /> },
+      { path: "assistant/:conversationId?", element: <AssistantPage /> },
       { path: "settings", element: <SettingsPage /> },
     ],
   },

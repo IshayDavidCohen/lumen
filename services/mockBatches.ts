@@ -83,6 +83,17 @@ function sameFiles(
 
 const SEEDS: SeedBatch[] = [
   {
+    id: "batch-0420",
+    pipeline: "netflow",
+    title: "Nov sensor sweep (rerun)",
+    bl: "b13",
+    owner: "alice",
+    minutesAgo: 0.5,
+    durationMin: 0.4,
+    baseBytes: 290 * MB,
+    files: sameFiles(3, (n) => `flows_part-${pad(n, 4)}.parquet`),
+  },
+  {
     id: "batch-0419",
     pipeline: "netflow",
     title: "Nov sensor sweep",

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   keepPreviousData,
   useMutation,
@@ -18,6 +18,7 @@ import {
   Download,
   ImageDown,
   Link2,
+  MessageSquare,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -486,6 +487,7 @@ function BatchActions({
   onDeleted: () => void;
 }) {
   const { toast } = useToast();
+  const navigate = useNavigate();
   const failed = countOf(batch.file_counts, "FAILED");
   const retry = useBatchAction(
     batch.batch_id,
@@ -521,6 +523,13 @@ function BatchActions({
       <Button className={ACTION_CLASSES} onClick={() => void share()}>
         <Link2 size={14} />
         Share batch
+      </Button>
+      <Button
+        className={ACTION_CLASSES}
+        onClick={() => navigate(`/assistant?${new URLSearchParams({ batch: batch.batch_id })}`)}
+      >
+        <MessageSquare size={14} />
+        Open in Assistant
       </Button>
       <Button className={ACTION_CLASSES} onClick={exportFiles}>
         <Download size={14} />

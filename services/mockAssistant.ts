@@ -8,24 +8,24 @@ import type {
   MessageContent,
   SubmitMessageRequest,
 } from "./assistant";
-import graphReply from "./fixtures/assistant/Content.graph.json";
-import analyzeReply from "./fixtures/assistant/Content.analyze.json";
-import normalReply from "./fixtures/assistant/Content.normal.json";
+import { scriptedReply } from "./mockAssistantReplies";
 
-// In-memory assistant for VITE_ASSISTANT_MOCK=true. Replies are scripted per
-// mode from the shared contract fixtures; an execution is queued, then
-// running, then completed a few seconds after submission, computed on read.
+// In-memory assistant for VITE_ASSISTANT_MOCK=true, saved to localStorage so
+// conversations survive a page refresh. Replies are scripted
+// (mockAssistantReplies.ts). An execution is queued, then running, then
+// finished a few seconds after submission, computed from its submission time
+// on every read, so one that was running before a refresh still finishes.
+//
+// Mock-only: a message containing "#fail" fails the first time it is sent in
+// a conversation, and succeeds when retried, to demonstrate recovery.
 
+const STORAGE_KEY = "lumen-assistant-mock-v1";
 const QUEUED_MS = 500;
+const FAIL_MS = 1_800;
 const COMPLETE_MS = 3_000;
 const MAX_MESSAGE_CHARS = 4000;
 const MAX_TITLE_CHARS = 80;
-
-const REPLIES: Record<AssistantMode, MessageContent> = {
-  normal: normalReply as MessageContent,
-  graph: graphReply as MessageContent,
-  analyze: analyzeReply as MessageContent,
-};
+const FAIL_TRIGGER = /#fail\b/i;
 
 const STAGES: Record<AssistantMode, string> = {
   normal: "Writing answer",
@@ -33,32 +33,65 @@ const STAGES: Record<AssistantMode, string> = {
   analyze: "Querying data",
 };
 
-interface MockExecution {
+type StoredMessage = Omit<AssistantMessage, "execution"> & { executionId: string };
+
+interface StoredConversation {
+  conversation: Conversation;
+  titleIsCustom: boolean;
+  messages: StoredMessage[];
+  /** Idempotency-Key → the execution it started and the request it carried */
+  requests: Record<string, { executionId: string; fingerprint: string }>;
+}
+
+interface StoredExecution {
   execution: Execution;
   conversationId: string;
   mode: AssistantMode;
   submittedAt: number;
+  /** Decided at submission, revealed when the execution finishes */
+  outcome: { reply: MessageContent } | { error: string };
 }
 
-interface MockConversation {
-  conversation: Conversation;
-  titleIsCustom: boolean;
-  /** Messages without their execution snapshot, which is attached on read */
-  messages: (Omit<AssistantMessage, "execution"> & { executionId: string })[];
-  /** Idempotency-Key → the execution it started and the request it carried */
-  requests: Map<string, { executionId: string; fingerprint: string }>;
+interface MockState {
+  counter: number;
+  conversations: Record<string, StoredConversation>;
+  executions: Record<string, StoredExecution>;
+  /** Conversation + message pairs whose "#fail" has already failed once */
+  failedOnce: string[];
 }
 
-const conversations = new Map<string, MockConversation>();
-const executions = new Map<string, MockExecution>();
-let counter = 0;
+let state: MockState | null = null;
+
+function storage(): Storage | null {
+  return typeof localStorage === "undefined" ? null : localStorage;
+}
+
+function db(): MockState {
+  if (state) return state;
+  try {
+    const raw = storage()?.getItem(STORAGE_KEY);
+    if (raw) state = JSON.parse(raw) as MockState;
+  } catch {
+    // corrupt or unavailable storage: start empty
+  }
+  state ??= { counter: 0, conversations: {}, executions: {}, failedOnce: [] };
+  return state;
+}
+
+function save(): void {
+  try {
+    storage()?.setItem(STORAGE_KEY, JSON.stringify(db()));
+  } catch {
+    // storage full or unavailable: keep working in memory
+  }
+}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function nextId(prefix: string): string {
-  return `${prefix}-${String(++counter).padStart(4, "0")}`;
+  return `${prefix}-${String(++db().counter).padStart(4, "0")}`;
 }
 
 function now(): string {
@@ -69,14 +102,14 @@ function error(status: number, message: string): ApiError {
   return new ApiError({ code: "SERVER_ERROR", status, message });
 }
 
-function findConversation(conversationId: string): MockConversation {
-  const entry = conversations.get(conversationId);
+function findConversation(conversationId: string): StoredConversation {
+  const entry = db().conversations[conversationId];
   if (!entry) throw error(404, `Conversation ${conversationId} not found`);
   return entry;
 }
 
-function findExecution(executionId: string): MockExecution {
-  const entry = executions.get(executionId);
+function findExecution(executionId: string): StoredExecution {
+  const entry = db().executions[executionId];
   if (!entry) throw error(404, `Execution ${executionId} not found`);
   return entry;
 }
@@ -91,33 +124,41 @@ function titleFrom(text: string): string {
   return firstLine.replace(/\s+/g, " ").slice(0, MAX_TITLE_CHARS);
 }
 
-/** Moves an execution along by elapsed time and writes the reply on completion. */
-function advance(entry: MockExecution): Execution {
+/** Moves an execution along by elapsed time and writes its outcome when it finishes. */
+function advance(entry: StoredExecution): Execution {
   const { execution } = entry;
   if (isTerminal(execution)) return execution;
 
+  const id = execution.execution_id;
   const elapsed = Date.now() - entry.submittedAt;
+  const fails = "error" in entry.outcome;
+  const finishAt = fails ? FAIL_MS : COMPLETE_MS;
+
   if (elapsed < QUEUED_MS) return execution;
-  if (elapsed < COMPLETE_MS) {
-    entry.execution = { execution_id: execution.execution_id, status: "running", stage: STAGES[entry.mode] };
+  if (elapsed < finishAt) {
+    if (execution.status !== "running") {
+      entry.execution = { execution_id: id, status: "running", stage: STAGES[entry.mode] };
+      save();
+    }
     return entry.execution;
   }
 
-  entry.execution = { execution_id: execution.execution_id, status: "completed" };
-  const conversation = conversations.get(entry.conversationId);
-  const reply = conversation?.messages.find(
-    (m) => m.role === "assistant" && m.executionId === execution.execution_id,
-  );
-  if (conversation && reply) {
-    reply.content = structuredClone(REPLIES[entry.mode]);
-    conversation.conversation.updated_at = now();
+  const conversation = db().conversations[entry.conversationId];
+  if ("error" in entry.outcome) {
+    entry.execution = { execution_id: id, status: "failed", error: entry.outcome.error };
+  } else {
+    entry.execution = { execution_id: id, status: "completed" };
+    const reply = conversation?.messages.find((m) => m.role === "assistant" && m.executionId === id);
+    if (reply) reply.content = structuredClone(entry.outcome.reply);
   }
+  if (conversation) conversation.conversation.updated_at = now();
+  save();
   return entry.execution;
 }
 
-function hasActiveExecution(entry: MockConversation): boolean {
+function hasActiveExecution(entry: StoredConversation): boolean {
   return entry.messages.some((m) => {
-    const execution = executions.get(m.executionId);
+    const execution = db().executions[m.executionId];
     return execution !== undefined && !isTerminal(advance(execution));
   });
 }
@@ -136,11 +177,23 @@ function validate(request: SubmitMessageRequest): void {
   }
 }
 
+function outcomeFor(conversationId: string, request: SubmitMessageRequest): StoredExecution["outcome"] {
+  if (FAIL_TRIGGER.test(request.content)) {
+    const failKey = `${conversationId}\n${request.content}`;
+    if (!db().failedOnce.includes(failKey)) {
+      db().failedOnce.push(failKey);
+      return { error: "Simulated failure (mock #fail). Retry to recover." };
+    }
+  }
+  const text = request.content.replace(FAIL_TRIGGER, "");
+  return { reply: scriptedReply(request.mode, text, request.batch_ids) };
+}
+
 // ── Mock API ──────────────────────────────────────────────────
 
 export async function mockListConversations(): Promise<Conversation[]> {
   await delay(200);
-  return [...conversations.values()]
+  return Object.values(db().conversations)
     .filter((c) => c.messages.length > 0)
     .map((c) => ({ ...c.conversation }))
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
@@ -149,12 +202,13 @@ export async function mockListConversations(): Promise<Conversation[]> {
 export async function mockCreateConversation(title?: string): Promise<Conversation> {
   await delay(150);
   const conversation: Conversation = { id: nextId("conv"), title: title ?? "New conversation", updated_at: now() };
-  conversations.set(conversation.id, {
+  db().conversations[conversation.id] = {
     conversation,
     titleIsCustom: title !== undefined,
     messages: [],
-    requests: new Map(),
-  });
+    requests: {},
+  };
+  save();
   return { ...conversation };
 }
 
@@ -175,6 +229,7 @@ export async function mockRenameConversation(conversationId: string, title: stri
   entry.conversation.title = title;
   entry.conversation.updated_at = now();
   entry.titleIsCustom = true;
+  save();
   return { ...entry.conversation };
 }
 
@@ -182,8 +237,9 @@ export async function mockDeleteConversation(conversationId: string): Promise<vo
   await delay(200);
   const entry = findConversation(conversationId);
   if (hasActiveExecution(entry)) throw error(409, "Stop the running reply before deleting this conversation");
-  for (const message of entry.messages) executions.delete(message.executionId);
-  conversations.delete(conversationId);
+  for (const message of entry.messages) delete db().executions[message.executionId];
+  delete db().conversations[conversationId];
+  save();
 }
 
 export async function mockSubmitMessage(
@@ -196,7 +252,7 @@ export async function mockSubmitMessage(
   validate(request);
 
   const fingerprint = JSON.stringify([request.mode, request.content, request.batch_ids]);
-  const seen = entry.requests.get(idempotencyKey);
+  const seen = entry.requests[idempotencyKey];
   if (seen) {
     if (seen.fingerprint !== fingerprint) {
       throw error(422, "This Idempotency-Key was already used for a different message");
@@ -206,13 +262,14 @@ export async function mockSubmitMessage(
   if (hasActiveExecution(entry)) throw error(409, "Another reply is still running in this conversation");
 
   const execution: Execution = { execution_id: nextId("exec"), status: "queued" };
-  executions.set(execution.execution_id, {
+  db().executions[execution.execution_id] = {
     execution,
     conversationId,
     mode: request.mode,
     submittedAt: Date.now(),
-  });
-  entry.requests.set(idempotencyKey, { executionId: execution.execution_id, fingerprint });
+    outcome: outcomeFor(conversationId, request),
+  };
+  entry.requests[idempotencyKey] = { executionId: execution.execution_id, fingerprint };
 
   const createdAt = now();
   const turn = { mode: request.mode, batch_ids: [...request.batch_ids], created_at: createdAt, executionId: execution.execution_id };
@@ -222,6 +279,7 @@ export async function mockSubmitMessage(
   );
   if (!entry.titleIsCustom && entry.messages.length === 2) entry.conversation.title = titleFrom(request.content);
   entry.conversation.updated_at = createdAt;
+  save();
   return { ...execution };
 }
 
@@ -235,6 +293,7 @@ export async function mockCancelExecution(executionId: string): Promise<Executio
   const entry = findExecution(executionId);
   if (!isTerminal(advance(entry))) {
     entry.execution = { execution_id: executionId, status: "cancelled" };
+    save();
   }
   return { ...entry.execution };
 }

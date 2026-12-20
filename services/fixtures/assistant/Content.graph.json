@@ -27,7 +27,8 @@
           "xaxis": {
             "title": {
               "text": "iteration"
-            }
+            },
+            "type": "category"
           },
           "yaxis": {
             "title": {
