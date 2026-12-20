@@ -12,13 +12,13 @@ Use the existing Lumen navigation, typography, spacing and light/dark theme. Add
 
 ## Interaction
 
-Place Normal, Graph and Analyze pills beside the batch control. Keep the selected mode for follow-ups. Graph and Analyze show “Select a batch to continue” when empty. Enter sends, Shift+Enter inserts a newline. Preserve unsent text on submission failure.
+Place Normal, Graph and Analyze pills beside the batch control. Keep the selected mode for follow-ups. Graph and Analyze show “Select a batch to continue” when empty. Enter sends, Shift+Enter inserts a newline. Send stays disabled while the message is empty or only whitespace. Preserve unsent text on submission failure.
 
-During execution, show one real stage label and replace Send with Stop. Allow one active execution per conversation. Switching conversations detaches polling without cancelling the work. Reattach on return. A network interruption means status is unknown. Resume polling before offering resubmission. Each send gets a new `client_request_id` (UUID). Resending the same message after a lost response reuses it, so the service returns the original execution instead of starting a second one.
+During execution, show one real stage label and replace Send with Stop. Allow one active execution per conversation. Switching conversations detaches polling without cancelling the work. Reattach on return. A network interruption means status is unknown. Resume polling before offering resubmission. Each send gets a new `Idempotency-Key` (UUID), as for batch notes. Resending the same message after a lost response reuses it, so the service returns the original execution instead of starting a second one.
 
 Render sanitized Markdown, then inline graphs. Use local Plotly assets, hover, zoom, reset, fullscreen and PNG download. Escape exits fullscreen. Preserve keyboard focus and label icon buttons. A failed chart should leave the text readable. Show graph source batches and any aggregation or sampling note.
 
-Clarification choices (`Content.options`) populate the next user reply. Allow free text. A cancelled or failed execution has a visible terminal state. On retry submit a new request, with a new `client_request_id`, only after confirming that the prior execution ended.
+Clarification choices (`Content.options`) populate the next user reply. Allow free text. A cancelled or failed execution has a visible terminal state. On retry submit a new request, with a new `Idempotency-Key`, only after confirming that the prior execution ended.
 
 ## History
 

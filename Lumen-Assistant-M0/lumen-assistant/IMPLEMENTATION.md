@@ -4,7 +4,7 @@ Start with the end-to-end Graph scenario. M1 and M2 can proceed independently ag
 
 ## M0 · Freeze the interface
 
-- Validate the eight HTTP operations. Align frontend fixtures and FastAPI responses with the same schemas. Use execution_id throughout polling. Every submission carries a client_request_id.
+- Validate the eight HTTP operations. Align frontend fixtures and FastAPI responses with the same schemas. Use execution_id throughout polling. Every submission carries an `Idempotency-Key` header, as batch notes do.
 - Preserve Lumen's existing batch list. Confirm the selected IDs are sent on each message. Keep raw model actions internal.
 - Choose configurable limits for query duration, returned bytes, chart points and model calls. Record defaults in the service configuration (`assistant-service/app/config.py`).
 - Add `VITE_ASSISTANT_BASE_URL` and `VITE_ASSISTANT_MOCK`, each falling back to the existing setting. Set up an isolated, reproducible environment for the service.
@@ -28,7 +28,7 @@ Run the UI with mocks disabled against the local service and real synthetic Post
 
 ## M4 · Regression and handoff
 
-Exercise malformed JSON, clarification, repeated SQL, empty results, expired result IDs, oversized charts, lost polling, double submission (same client_request_id), restart and late completion after cancellation. Record tested commands, results and remaining gaps. Verify the existing Data and Batches workflows still work.
+Exercise malformed JSON, clarification, repeated SQL, empty results, expired result IDs, oversized charts, lost polling, double submission (same Idempotency-Key), restart and late completion after cancellation. Record tested commands, results and remaining gaps. Verify the existing Data and Batches workflows still work.
 
 ## M5 · On-prem integration
 

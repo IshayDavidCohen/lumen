@@ -38,9 +38,9 @@ Proposed minimal implementation uses two assistant-owned tables.
 | Table | Fields |
 |---|---|
 | conversations | id, owner_id, title, title_is_custom, created_at, updated_at |
-| messages | id, conversation_id, sequence, role, mode, batch_ids, content JSONB, execution_id, client_request_id, status, stage, error, created_at, updated_at |
+| messages | id, conversation_id, sequence, role, mode, batch_ids, content JSONB, execution_id, idempotency_key, status, stage, error, created_at, updated_at |
 
-The user message carries the client_request_id, with UNIQUE (conversation_id, client_request_id). An identical retry returns the original execution. Reusing an ID with a different mode, content or selection is rejected with 422.
+Submissions carry an `Idempotency-Key` header (UUID v4), the convention already used for batch notes. The user message stores it, with UNIQUE (conversation_id, idempotency_key). An identical retry returns the original execution. Reusing a key with a different mode, content or selection is rejected with 422.
 
 A conversation without a custom title takes its title from the first user message (first line, whitespace collapsed, at most 80 characters) without a model call. Conversations without messages are not listed in history.
 

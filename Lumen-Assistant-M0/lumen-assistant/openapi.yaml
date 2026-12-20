@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Lumen Assistant
-  version: 0.2.0
+  version: 0.3.0
   description: Proposed MVP. All routes require gateway-authenticated identity and
     ownership checks. On-prem auth transport pending verification. Local development
     uses synthetic identities. Errors follow Lumen's convention, so code is SERVER_ERROR,
@@ -115,13 +115,22 @@ paths:
       schema: *id001
     post:
       operationId: submitMessage
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4 made by the client once per send, as for batch notes.
+          Reuse it to resend the same message after a lost response. Unique per conversation.
       responses:
         '202':
           description: Accepted. Poll by execution_id and refresh conversation at
-            termination. A retry with a client_request_id already used in this conversation
-            returns that execution's current state and starts nothing. 409 if another
-            execution is active. 422 if the client_request_id was used with a different
-            mode, content or batch_ids.
+            termination. A retry with an Idempotency-Key already used in this conversation
+            and the same body returns that execution's current state and starts nothing.
+            422 if the key was used with a different mode, content or batch_ids. 409 if
+            another execution is active.
           content:
             application/json:
               schema:
@@ -236,7 +245,6 @@ components:
       - mode
       - content
       - batch_ids
-      - client_request_id
       additionalProperties: false
       properties:
         mode: &id003
@@ -249,10 +257,8 @@ components:
           type: string
           minLength: 1
           maxLength: 4000
-        client_request_id:
-          type: string
-          format: uuid
-          description: Made by the client once per send (UUID v4). Unique per conversation.
+          pattern: \S
+          description: At least one non-whitespace character.
         batch_ids: &id004
           type: array
           items: *id001
@@ -274,7 +280,6 @@ components:
         content: Plot mean latency per iteration
         batch_ids:
         - batch-0419
-        client_request_id: 3f0c2a8e-5b1d-4c7a-9e2f-6d8b1a4c0e57
     Execution:
       type: object
       required:
@@ -293,7 +298,7 @@ components:
           - cancelled
         stage: *id002
         error: *id002
-      description: stage and error are omitted when absent, never null.
+      description: stage and error are omitted when absent. null is not a valid value.
     Message:
       type: object
       required:
@@ -337,7 +342,7 @@ components:
           type: array
           items: *id002
           description: Response choices when the reply asks the user for information.
-            Omitted otherwise, never null.
+            Omitted otherwise. null is not a valid value.
     Chart:
       type: object
       required:
