@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     synthetic_users: tuple[str, ...] = ("synthetic-user-1", "synthetic-user-2")
     synthetic_user_header: str = "X-Lumen-Dev-User"
 
-    # Who may read which batch (app/authz.py). Only the synthetic authorizer
+    # Who may read which batch (app/infra/authz.py). Only the synthetic authorizer
     # exists; production replaces it (M5).
     authorizer: Literal["synthetic"] = "synthetic"
 
@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     reader_database_url: SecretStr | None = None  # assistant_reader, worker only; the primary, not a standby
     owner_database_url: SecretStr | None = None  # assistant_owner, python -m app.migrate only
     pool_timeout_s: float = Field(10, gt=0)  # waiting for a connection
-    # Approved relations: the single source of truth for generated SQL (app/catalog.py).
+    # Approved relations: the single source of truth for generated SQL (app/domain/catalog.py).
     catalog_path: Path = Path(__file__).resolve().parent.parent / "synthetic" / "catalog.toml"
 
     # ── Model ──────────────────────────────────────────────────
@@ -109,7 +109,7 @@ class Settings(BaseSettings):
 
     # ── Outbox (API) ───────────────────────────────────────────
     # The submit transaction writes the execution event through this adapter
-    # (app/outbox.py). synthetic: the local stand-in; production uses the
+    # (app/infra/outbox.py). synthetic: the local stand-in; production uses the
     # existing outbox (M5).
     outbox: Literal["synthetic"] = "synthetic"
 

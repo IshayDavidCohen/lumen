@@ -9,13 +9,27 @@ reader: assistant-worker only. assistant_reader, generated SQL only. Sized to
         executor manages its transactions explicitly (BEGIN ... ROLLBACK).
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-from psycopg import AsyncConnection
-from psycopg_pool import AsyncConnectionPool
+from psycopg import AsyncConnection, OperationalError
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from pydantic import SecretStr
 
 from ..config import Settings
+from ..domain.errors import Unavailable
+
+
+@asynccontextmanager
+async def connection(pool: AsyncConnectionPool) -> AsyncIterator[AsyncConnection]:
+    """pool.connection(), with a lost or unreachable database raised as Unavailable,
+    so the application can retry without knowing the driver."""
+    try:
+        async with pool.connection() as conn:
+            yield conn
+    except (OperationalError, PoolTimeout) as exc:
+        raise Unavailable(type(exc).__name__) from exc
 
 
 @dataclass

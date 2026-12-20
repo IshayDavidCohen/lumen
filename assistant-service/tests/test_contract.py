@@ -8,7 +8,7 @@ Fixture files are named <Schema>[.<case>].json.
 
 import json
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import yaml
@@ -216,3 +216,35 @@ def test_invalid_submit_is_a_422_in_the_contract_error_shape(client: TestClient,
     response = submit(client, graph_body() | change, str(uuid4()))
     assert response.status_code == 422
     assert not list(validator("Error").iter_errors(response.json()))
+
+
+# ── Routes over a fake service (no database) ──
+
+class FakeService:
+    def __init__(self):
+        self.calls = []
+
+    async def submit(self, user, conversation_id, mode, text, batch_ids, key):
+        self.calls.append((user, conversation_id, mode, text, batch_ids, key))
+        return {"execution_id": "e-1", "status": "queued"}, True
+
+    async def get_execution(self, user, execution_id):
+        from app.domain.errors import NotFound
+
+        raise NotFound("Execution not found")
+
+
+def test_routes_call_the_service_and_map_domain_errors():
+    from app.dependencies import conversation_service
+
+    app = create_app(Settings())
+    fake = FakeService()
+    app.dependency_overrides[conversation_service] = lambda: fake
+    client = TestClient(app)
+    key = str(uuid4())
+    response = submit(client, graph_body(), key)
+    assert response.status_code == 202 and response.json() == {"execution_id": "e-1", "status": "queued"}
+    body = graph_body()
+    assert fake.calls == [("synthetic-user-1", "conv-0001", "graph", body["content"], body["batch_ids"], UUID(key))]
+    missing = client.get("/assistant/executions/e-9")
+    assert missing.status_code == 404 and missing.json() == {"code": "SERVER_ERROR", "message": "Execution not found"}

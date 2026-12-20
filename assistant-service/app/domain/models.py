@@ -13,6 +13,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstr
 
 from .catalog import Relation
 
+ACTIVE = ("queued", "running")  # execution statuses that still hold the conversation
+
 # Shown on the reply. Neither is retried automatically: an investigation may be expensive.
 LEASE_ERROR = "The assistant stopped while preparing this reply. Retry to run it again."
 UNDELIVERABLE_ERROR = "The assistant could not start this reply. Retry to run it again."

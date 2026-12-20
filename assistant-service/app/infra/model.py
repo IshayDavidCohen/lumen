@@ -1,6 +1,6 @@
 """Model providers: prompt messages in, one text response out.
 
-The orchestrator depends only on ModelProvider. Two implementations:
+The orchestrator depends only on ModelProvider (application/ports.py). Two implementations:
 
 - ScriptedProvider (scripted.py): deterministic, local, no model. Default.
 - OpenAICompatibleProvider: POST {model_url}/chat/completions, the API that
@@ -10,21 +10,14 @@ The orchestrator depends only on ModelProvider. Two implementations:
 Connecting the on-prem model (M5) is configuration (ASSISTANT_MODEL_*) if its
 server speaks this API. Otherwise replace only the request and response
 mapping in OpenAICompatibleProvider.complete. Expect to tune prompts/system.md
-and the limits in config.py to the model's context window and speed.
+and the limits in app/config.py to the model's context window and speed.
 """
-
-from typing import Protocol
 
 import httpx
 
+from ..application.ports import ModelProvider, PromptMessage
 from ..config import Settings
 from ..domain.errors import ProviderError
-
-PromptMessage = dict[str, str]  # {"role": "system" | "user" | "assistant", "content": str}
-
-
-class ModelProvider(Protocol):
-    async def complete(self, messages: list[PromptMessage], *, timeout: float) -> str: ...
 
 
 class OpenAICompatibleProvider:

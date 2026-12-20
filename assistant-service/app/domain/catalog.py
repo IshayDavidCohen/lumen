@@ -5,10 +5,10 @@ how its rows map to a batch, the exposed columns with units and descriptions,
 and grouping keys. From it:
 
 - migrate.py generates the restricted views in assistant_scope (migrate.view_ddl);
-- sql_guard.py allows only these relation names;
-- prompt.py describes them to the model.
+- application/sql_guard.py allows only these relation names;
+- application/prompt.py describes them to the model.
 
-Column types are read from the database (see etl_access.relation_columns), so
+Column types are read from the database (see infra/etl_access.relation_types), so
 nothing here repeats the ETL schema.
 """
 

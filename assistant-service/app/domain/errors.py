@@ -27,3 +27,8 @@ class ScopeError(Exception):
 
 class ProviderError(Exception):
     """The model could not be reached or answered with an error. The message is safe to show."""
+
+
+class Unavailable(Exception):
+    """The database is down or unreachable, or the connection broke (possibly
+    mid-commit, so the outcome of the last write is unknown). Transient."""

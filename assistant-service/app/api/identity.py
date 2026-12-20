@@ -1,6 +1,6 @@
 """Who is calling.
 
-Local development only: synthetic identities from a header (see config.py).
+Local development only: synthetic identities from a header (see app/config.py).
 Production takes the user from the trusted gateway (ingestion-api); that
 mechanism is confirmed during on-prem integration (M5) and is not built here.
 The model never supplies an identity.
@@ -19,5 +19,3 @@ def current_user(request: Request, settings: Annotated[Settings, Depends(get_set
         raise HTTPException(status_code=401, detail="Unknown user")
     return user
 
-
-CurrentUser = Annotated[str, Depends(current_user)]

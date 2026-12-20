@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from app.application.orchestrator import INCOMPLETE
-from tests.conftest import needs_stack
+from tests.conftest import make_settings, needs_stack
 from tests.stack import USER1, USER2, stack
 
 pytestmark = needs_stack
@@ -134,6 +134,18 @@ async def test_only_charts_actually_shown_enter_the_trace(api, admin):
     [(trace,)] = admin.execute("SELECT trace FROM assistant.messages WHERE execution_id = %s AND role = 'assistant'",
                                (result["execution_id"],)).fetchall()
     assert len(trace["charts"]) == 1  # the rejected answer's valid chart was not kept twice
+
+
+async def test_the_api_process_opens_no_reader_broker_or_model(dsns):
+    from app.bootstrap import ApiContainer
+
+    settings = make_settings(dsns, worker_database_url=None, reader_database_url=None, owner_database_url=None,
+                             rabbitmq_url=None, model_provider="openai", model_url=None)
+    container = await ApiContainer.open(settings)  # nothing else is needed, or opened
+    try:
+        assert container.db.reader is None and set(vars(container)) == {"db", "conversations"}
+    finally:
+        await container.close()
 
 
 # ── Connection use: one connection per operation (one-slot pools) ──

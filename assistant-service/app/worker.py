@@ -22,7 +22,7 @@ While an execution runs, a monitor checks every cancel_poll_s that it is still
 owned and renews the lease every lease_renew_s. If it was cancelled, failed by
 the sweep, or the lease could not be renewed within lease_s, the monitor
 cancels the run: active SQL is interrupted on the server and a pending model
-request is abandoned. Every write is fenced (store.py), so nothing late lands.
+request is abandoned. Every write is fenced (infra/execution_repository.py), so nothing late lands.
 
 A sweep fails running executions whose lease expired (a crashed worker), on
 every worker, every sweep_interval_s, with or without new messages. Expired
@@ -43,14 +43,10 @@ from typing import TypeVar
 
 from .application.orchestrator import Orchestrator
 from .config import Settings, backoff, get_settings
-from .domain.catalog import load_catalog
+from .domain.errors import Unavailable
 from .domain.models import LEASE_ERROR, Job, Outcome
-from .infra.authz import make_authorizer
 from .infra.broker import Broker, Delivery, parse_execution
-from .infra.database import Database, open_worker_database
-from .infra.executor import Executor
-from .infra.model import ModelProvider, make_provider
-from .infra.store import UNAVAILABLE, Store
+from .infra.execution_repository import ExecutionRepository
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +54,7 @@ T = TypeVar("T")
 
 
 class Worker:
-    def __init__(self, store: Store, orchestrator: Orchestrator, broker: Broker, settings: Settings,
+    def __init__(self, store: ExecutionRepository, orchestrator: Orchestrator, broker: Broker, settings: Settings,
                  worker_id: str | None = None):
         self._store = store
         self._orchestrator = orchestrator
@@ -257,7 +253,7 @@ class Worker:
         while True:
             try:
                 return await op()
-            except UNAVAILABLE as exc:
+            except Unavailable as exc:
                 delay = self._backoff(attempt)
                 if hold_s is not None and time.monotonic() - started + delay > hold_s:
                     raise
@@ -276,39 +272,18 @@ class Worker:
 
 # ── Process ──
 
-async def start_worker(settings: Settings, worker_id: str | None = None,
-                       provider: ModelProvider | None = None) -> tuple[Worker, Database, ModelProvider]:
-    db = await open_worker_database(settings)
-    catalog = load_catalog(str(settings.catalog_path))
-    authorizer = make_authorizer(settings, db.app)
-    store = Store(db.app, authorizer, settings)
-    executor = Executor(db, settings)
-    await executor.verify_isolation(catalog)
-    provider = provider or make_provider(settings)
-    orchestrator = Orchestrator(store, db, executor, provider, authorizer, catalog, settings)
-    worker = Worker(store, orchestrator, Broker.from_settings(settings), settings, worker_id)
-    await worker.start()
-    return worker, db, provider
-
-
-async def stop_worker(worker: Worker, db: Database, provider: ModelProvider, *, crash: bool = False) -> None:
-    await (worker.kill() if crash else worker.stop())
-    close = getattr(provider, "close", None)
-    if close is not None:
-        await close()
-    await db.close()
-
-
 async def _main() -> None:
+    from .bootstrap import WorkerContainer
+
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    worker, db, provider = await start_worker(get_settings())
-    log.info("worker %s consuming", worker.worker_id)
+    container = await WorkerContainer.open(get_settings())
+    log.info("worker %s consuming", container.worker.worker_id)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    await stop_worker(worker, db, provider)
+    await container.close()
 
 
 if __name__ == "__main__":

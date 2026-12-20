@@ -14,11 +14,12 @@ from contextlib import asynccontextmanager
 import httpx
 from psycopg_pool import AsyncConnectionPool
 
+from app.bootstrap import ApiContainer, WorkerContainer
 from app.config import Settings
 from app.infra.broker import Broker
 from app.infra.scripted import ScriptedProvider
-from app.main import create_app, start_services, stop_services
-from app.worker import Worker, start_worker, stop_worker
+from app.main import create_app
+from app.worker import Worker
 from synthetic.outbox_publisher import OutboxPublisher
 from tests.conftest import AMQP_URL, Dsns, make_settings
 from tests.test_contract import validator
@@ -107,7 +108,7 @@ class Stack:
         self.settings = make_settings(dsns, **values)
         self.api: Api | None = None
         self._api_parts = None
-        self.workers: dict[str, tuple[Worker, object, CountingProvider]] = {}
+        self.workers: dict[str, tuple[Worker, WorkerContainer, CountingProvider]] = {}
         self._publisher: tuple[asyncio.Task, AsyncConnectionPool, Broker] | None = None
 
     def broker(self, url: str | None = None) -> Broker:
@@ -121,30 +122,29 @@ class Stack:
     async def start_api(self, settings: Settings | None = None) -> Api:
         settings = settings or self.settings
         app = create_app(settings)
-        services = await start_services(settings)
-        app.state.services = services
+        container = await ApiContainer.open(settings)
+        app.state.container = container  # ASGITransport does not run the lifespan
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
-        self._api_parts = (client, services)
+        self._api_parts = (client, container)
         self.api = Api(client, self)
         return self.api
 
     async def stop_api(self) -> None:
-        client, services = self._api_parts
+        client, container = self._api_parts
         await client.aclose()
-        await stop_services(services)
+        await container.close()
         self._api_parts = self.api = None
 
     # assistant-worker
     async def start_worker(self, name: str = "w1", **overrides) -> Worker:
         settings = self.settings.model_copy(update=overrides) if overrides else self.settings
         provider = CountingProvider()
-        worker, db, _ = await start_worker(settings, worker_id=name, provider=provider)
-        self.workers[name] = (worker, db, provider)
-        return worker
+        container = await WorkerContainer.open(settings, worker_id=name, provider=provider)
+        self.workers[name] = (container.worker, container, provider)
+        return container.worker
 
     async def stop_worker(self, name: str = "w1", *, crash: bool = False) -> None:
-        worker, db, provider = self.workers[name]
-        await stop_worker(worker, db, provider, crash=crash)
+        await self.workers[name][1].close(crash=crash)
 
     def provider(self, name: str = "w1") -> CountingProvider:
         return self.workers[name][2]
@@ -170,9 +170,9 @@ class Stack:
             await self.stop_api()
         if self._publisher is not None:
             await self.stop_publisher()
-        for name, (worker, db, provider) in list(self.workers.items()):
-            if not db.app.closed:
-                await stop_worker(worker, db, provider, crash=True)
+        for _, container, _ in list(self.workers.values()):
+            if not container.db.app.closed:
+                await container.close(crash=True)
         broker = self.broker()
         try:
             await broker.delete_topology()

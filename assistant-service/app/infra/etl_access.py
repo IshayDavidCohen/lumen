@@ -2,7 +2,7 @@
 
 batch_id -> run_id through etl.batches; which analyses exist through
 etl.analysis_metadata; how each analysis maps to a relation through the
-catalog (catalog.py). Runs as assistant_app, in application code: the model
+catalog (domain/catalog.py). Runs as assistant_app, in application code: the model
 never reaches these tables.
 
 Adapt the two queries below to the on-prem table and column names (M5).

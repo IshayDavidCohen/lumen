@@ -1,7 +1,7 @@
 """ScriptedProvider: a deterministic stand-in for the model.
 
 It reads the same prompt a real model would (CONTEXT, OBSERVATION and SERVICE
-messages, prompt.py) and answers with protocol actions, so the orchestrator,
+messages, application/prompt.py) and answers with protocol actions, so the orchestrator,
 SQL execution and chart binding run exactly as they will with the on-prem
 model. It covers the PRODUCT.md demonstration:
 
@@ -21,9 +21,9 @@ import json
 import re
 from typing import Any
 
+from ..application.ports import PromptMessage
 from ..application.prompt import CONTEXT, OBSERVATION, SERVICE
 from ..domain.errors import ProviderError
-from .model import PromptMessage
 
 TITLE = "Mean latency by iteration (ms)"
 LATENCY = "analysis_a"

@@ -1,6 +1,6 @@
 """Application-enforced SQL restrictions (defense in depth).
 
-The database enforces scope on its own (catalog.py views + grants, reader role).
+The database enforces scope on its own (the catalog's views from migrate.py, grants, reader role).
 This guard rejects anything outside the approved shape before it reaches the
 database, and gives the model a clear reason:
 

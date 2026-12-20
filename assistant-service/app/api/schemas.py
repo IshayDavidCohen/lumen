@@ -1,7 +1,7 @@
 """HTTP models. They mirror openapi.yaml (components.schemas) one to one.
 Content, Chart and Figure live in domain/models.py and are re-exported here.
 
-The model protocol in protocol.py is a separate, internal contract: nothing
+The model protocol in application/protocol.py is a separate, internal contract: nothing
 here exposes raw model actions.
 """
 

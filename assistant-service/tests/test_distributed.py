@@ -11,8 +11,9 @@ import psycopg
 import pytest
 from pydantic import SecretStr
 
-from app.infra import broker as broker_module
+from app.domain.errors import Unavailable
 from app.domain.models import LEASE_ERROR, UNDELIVERABLE_ERROR, Job, Outcome
+from app.infra import broker as broker_module
 from app.infra.broker import execution_body
 from tests.conftest import AMQP_URL, needs_stack
 from tests.stack import Stack, stack
@@ -425,7 +426,7 @@ async def test_an_ambiguous_commit_is_resolved_idempotently(dsns, admin):
             result = await real(*args)
             if n == 1:
                 assert result
-                raise psycopg.OperationalError("server closed the connection unexpectedly")
+                raise Unavailable("server closed the connection unexpectedly")
             return result
 
         calls = wrap_complete(s, committed_then_connection_lost)
@@ -446,7 +447,7 @@ async def test_cancellation_during_save_retries_wins(dsns):
         async def cancelled_meanwhile(n, real, job, content, trace):
             if n == 1:
                 await s.api.cancel(job.execution_id)
-                raise psycopg.OperationalError("connection lost")
+                raise Unavailable("connection lost")
             return await real(job, content, trace)
 
         wrap_complete(s, cancelled_meanwhile)
@@ -464,7 +465,7 @@ async def test_an_expired_lease_during_save_retries_writes_nothing(dsns):
 
         async def fails_until_expired(n, real, *args):
             if n <= 3:
-                raise psycopg.OperationalError("connection lost")
+                raise Unavailable("connection lost")
             return await real(*args)
 
         wrap_complete(s, fails_until_expired)
@@ -479,7 +480,7 @@ async def test_save_retries_are_bounded_then_the_sweep_fails_it(dsns):
     async with stack(dsns, lease_s=1.5, lease_renew_s=0.3, sweep_interval_s=0.3, persist_attempts=3,
                      retry_backoff_initial_s=0.1, retry_backoff_max_s=0.1) as s:
         async def always_fails(n, real, *args):
-            raise psycopg.OperationalError("connection lost")
+            raise Unavailable("connection lost")
 
         calls = wrap_complete(s, always_fails)
         cid = await s.api.conversation()
@@ -562,7 +563,7 @@ async def test_exhausted_save_retries_are_unsaved_and_left_to_the_sweep(dsns):
         outcomes = record_outcomes(s)
 
         async def always_fails(n, real, *args):
-            raise psycopg.OperationalError("connection lost")
+            raise Unavailable("connection lost")
 
         wrap_complete(s, always_fails)
         cid = await s.api.conversation()

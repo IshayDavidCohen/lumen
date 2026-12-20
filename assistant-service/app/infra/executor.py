@@ -27,6 +27,7 @@ import json
 import logging
 import math
 import uuid
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
@@ -39,6 +40,7 @@ from ..domain.catalog import BATCH_COLUMN, GRANTS_TABLE, SCOPE_SCHEMA, Catalog
 from ..domain.errors import SqlFailed
 from ..domain.models import Result, Scope
 from .database import Database
+from .etl_access import relation_types, resolve_scope
 
 log = logging.getLogger(__name__)
 
@@ -138,6 +140,12 @@ class Executor:
             return cur.rowcount
 
     # ── One query ──
+
+    async def load_scope(self, catalog: Catalog, batch_ids: Sequence[str]) -> Scope:
+        """The selected batches with their runs and analysis availability (etl_access.py)."""
+        async with self._db.app.connection() as conn:
+            types = await relation_types(conn, catalog)
+            return await resolve_scope(conn, catalog, types, batch_ids)
 
     async def run(self, checked: CheckedSql, scope: Scope, result_id: str) -> Result:
         if not self.enabled:

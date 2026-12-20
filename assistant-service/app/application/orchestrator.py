@@ -11,7 +11,7 @@ Ends when:
   - the deadline passes: failed;
   - the user cancels: the worker cancels this task; nothing is written.
 
-Every terminal write is guarded in the store, so nothing lands after cancellation.
+Every terminal write is fenced (infra/execution_repository.py), so nothing lands after cancellation.
 """
 
 import asyncio
@@ -24,16 +24,11 @@ from pydantic import ValidationError
 
 from ..config import Settings, backoff
 from ..domain.catalog import Catalog
-from ..domain.errors import ProviderError, ScopeError, SqlFailed
-from ..domain.models import Content, Job, Outcome, Result, Scope
-from ..infra.authz import BatchAuthorizer
-from ..infra.database import Database
-from ..infra.etl_access import relation_types, resolve_scope
-from ..infra.executor import Executor
-from ..infra.model import ModelProvider
-from ..infra.store import UNAVAILABLE, Store
+from ..domain.errors import ProviderError, ScopeError, SqlFailed, Unavailable
+from ..domain.models import Content, Job, Outcome, Result, Scope, Turn
 from . import prompt
 from .charts import ChartRejected, bind
+from .ports import Analytics, BatchAuthorizer, Executions, ModelProvider
 from .protocol import ALLOWED_ACTIONS, Artifact, ExecuteSql, FinalAnswer, ModelFigure, QueryAndPlot, parse_action
 from .sql_guard import SqlRejected, check_sql
 
@@ -98,11 +93,10 @@ class Run:
 
 
 class Orchestrator:
-    def __init__(self, store: Store, db: Database, executor: Executor, provider: ModelProvider,
+    def __init__(self, executions: Executions, analytics: Analytics, provider: ModelProvider,
                  authorizer: BatchAuthorizer, catalog: Catalog, settings: Settings):
-        self._store = store
-        self._db = db
-        self._executor = executor
+        self._executions = executions
+        self._analytics = analytics
         self._provider = provider
         self._authz = authorizer
         self._catalog = catalog
@@ -110,13 +104,13 @@ class Orchestrator:
 
     async def run(self, job: Job) -> Outcome:
         """Runs to a terminal state, unless ownership is lost. Every write is fenced
-        (store.py), so after a cancellation or an expired lease nothing is written.
+        (infra/execution_repository.py), so after a cancellation or an expired lease nothing is written.
         Any unexpected error, including before the first stage update, fails the
         execution now rather than leaving it to the sweep. CancelledError
         propagates (the worker's monitor, or a shutdown)."""
         try:
             async with asyncio.timeout(self._settings.execution_deadline_s):
-                if not await self._store.set_stage(job, STAGES[job.mode]):
+                if not await self._executions.set_stage(job, STAGES[job.mode]):
                     raise Lost
                 content, trace = await self._investigate(job)
         except Lost:
@@ -133,23 +127,23 @@ class Orchestrator:
             log.exception("execution %s failed", job.execution_id)
             error = "Something went wrong while preparing the reply."
         else:
-            return await self._persist(job, "completed", lambda: self._store.complete(job, content, trace))
-        return await self._persist(job, "failed", lambda: self._store.fail(job, error))
+            return await self._persist(job, "completed", lambda: self._executions.complete(job, content, trace))
+        return await self._persist(job, "failed", lambda: self._executions.fail(job, error))
 
     async def _persist(self, job: Job, status: str, write: Callable[[], Awaitable[bool]]) -> Outcome:
         """The terminal write, retried with backoff on transient database errors
         (up to persist_attempts) without repeating any inference: the response is
         already computed. Each attempt is fenced, so it lands only while this
         claim still owns a live lease; cancellation and expiry still win. A
-        write whose commit outcome is unknown is resolved with store.written()."""
+        write whose commit outcome is unknown is resolved with written()."""
         s = self._settings
         for attempt in range(s.persist_attempts):
             try:
                 if await write():
                     return Outcome.SAVED
                 # Fenced out, or an earlier attempt committed after all.
-                return Outcome.SAVED if await self._store.written(job, status) else Outcome.LOST
-            except UNAVAILABLE as exc:
+                return Outcome.SAVED if await self._executions.written(job, status) else Outcome.LOST
+            except Unavailable as exc:
                 if attempt + 1 == s.persist_attempts:
                     log.error("execution %s: result not saved after %d attempts (%s); the sweep will fail it",
                               job.execution_id, s.persist_attempts, type(exc).__name__)
@@ -162,7 +156,7 @@ class Orchestrator:
 
     async def _check(self, job: Job) -> None:
         """Between analytical operations: stop if cancelled or the lease is gone."""
-        if not await self._store.owns(job):
+        if not await self._executions.owns(job):
             raise Lost
 
     async def _scope(self, job: Job) -> Scope:
@@ -170,14 +164,22 @@ class Orchestrator:
         revoked = [b for b in job.batch_ids if b not in readable]
         if revoked:
             raise Failed(f"You no longer have access to {', '.join(revoked)}.")
-        async with self._db.app.connection() as conn:
-            types = await relation_types(conn, self._catalog)
-            return await resolve_scope(conn, self._catalog, types, job.batch_ids)
+        return await self._analytics.load_scope(self._catalog, job.batch_ids)
+
+    async def _history(self, job: Job) -> list[Turn]:
+        """The latest prompt_history_turns earlier turns the user can still read.
+        (prompt.py then keeps only those within the current selection.)"""
+        limit = self._settings.prompt_history_turns
+        if limit <= 0:
+            return []
+        turns = await self._executions.history(job, limit * 2)
+        readable = await self._authz.readable(job.owner_id, {b for t in turns for b in t.batch_ids})
+        return [t for t in turns if set(t.batch_ids) <= readable][-limit:]
 
     async def _investigate(self, job: Job) -> tuple[dict[str, Any], dict[str, Any]]:
         scope = await self._scope(job)
         run = Run(job, scope, self._settings)
-        turns = await self._store.history(job)
+        turns = await self._history(job)
         context = prompt.build_context(job.mode, job.request, scope, turns, run.sql_left, run.calls_left)
         run.messages = prompt.initial_messages(context)
         loop = asyncio.get_running_loop()
@@ -260,7 +262,7 @@ class Orchestrator:
         result_id = f"r{len(run.results) + 1}"
         await self._check(run.job)
         try:
-            result = await self._executor.run(checked, run.scope, result_id)
+            result = await self._analytics.run(checked, run.scope, result_id)
         except SqlFailed as exc:
             run.reject(str(exc))
             return None

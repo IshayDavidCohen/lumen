@@ -10,17 +10,11 @@ for example with claims from the trusted gateway; nothing else changes.
 """
 
 from collections.abc import Iterable
-from typing import Protocol
 
 from psycopg_pool import AsyncConnectionPool
 
+from ..application.ports import BatchAuthorizer
 from ..config import Settings
-
-
-class BatchAuthorizer(Protocol):
-    async def readable(self, user: str, batch_ids: Iterable[str]) -> set[str]:
-        """The subset of batch_ids the user may read."""
-        ...
 
 
 class SyntheticAuthorizer:
