@@ -218,8 +218,9 @@ class Orchestrator:
                 await self._query(run, action.sql)
             elif isinstance(action, QueryAndPlot):
                 result = await self._query(run, action.sql, reuse=True)
-                if result is not None and not result.rows:
-                    # Deterministic, no further model call (decision 4).
+                if result is not None and result.empty:
+                    # Deterministic, no further model call (decision 4). Only for a genuinely
+                    # empty result: a truncated one with no rows goes to bind, which rejects it.
                     text = f"No rows matched, so there is nothing to plot. Query: {result.note}"
                     gaps = run.scope.coverage_gaps(sorted(result.relations | run.relevant))
                     return self._accepted(run, {"text": _with_coverage(text, gaps), "artifacts": []}, [])
@@ -293,7 +294,7 @@ class Orchestrator:
         charts, entries, omitted = [], [], []
         for artifact in action.artifacts:
             result = run.results.get(artifact.result_id)
-            if result is not None and not result.rows:
+            if result is not None and result.empty:
                 omitted.append(f"A chart for {artifact.result_id} was omitted: its query returned no rows.")
                 continue
             bound = self._artifact(run, artifact, result)

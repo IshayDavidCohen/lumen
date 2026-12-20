@@ -127,9 +127,13 @@ class ScriptedProvider:
                 return _final(f"I couldn't query the data: {observations[-1].get('error', 'unknown error')}")
             return {"action": "execute_sql", "sql": _latency_sql(excluded_iterations(context["request"]))}
         result = results[-1]
+        if result["truncated"] and not result["rows"]:
+            return _final("I couldn't read the result: its first row alone exceeds the result size limit.")
         if result["row_count"] == 0:
             return _final("The query returned no rows, so there is nothing to analyze.")
         artifact = {"type": "plotly", "result_id": result["result_id"], "figure": _figure()}
+        if not result["rows"] and result["truncated"]:  # partial and unpreviewable: nothing reliable to say
+            return _final("The result hit the row or byte limit and is too large to preview; narrow the question.")
         if not result["rows"]:  # rows too large to preview; the chart still binds the full result
             return _final(f"The result has {result['row_count']} rows, too large to preview here; "
                           "see the chart.", artifacts=[artifact])

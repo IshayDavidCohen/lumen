@@ -98,3 +98,16 @@ def test_a_row_over_the_preview_byte_limit_is_not_an_empty_result():
     empty = Result(result_id="r2", sql="SELECT ...", relations=frozenset(), columns=["n"], types=["int4"],
                    rows=[], truncated=False, batch_ids=[]).preview(max_rows=50, max_bytes=10)
     assert empty["rows"] == [] and empty["row_count"] == 0
+
+
+def test_a_first_row_over_the_query_byte_limit_is_not_an_empty_result():
+    oversized = Result(result_id="r1", sql="SELECT ...", relations=frozenset({"analysis_a"}),
+                       columns=["batch_id", "iteration", "mean_ms"], types=["text", "int4", "float8"],
+                       rows=[], truncated=True, batch_ids=[])
+    assert not oversized.empty
+    with pytest.raises(ChartRejected, match="first row") as rejected:
+        chart(figure(type="bar", x="$iteration", y="$mean_ms"), oversized)
+    assert "no rows" not in str(rejected.value)
+    preview = oversized.preview(max_rows=50, max_bytes=8192)
+    assert preview["rows"] == [] and preview["row_count"] is None and preview["truncated"] is True
+    assert "first row" in preview["preview"]

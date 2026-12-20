@@ -47,8 +47,8 @@ class Executions:
 
 
 class Analytics:
-    def __init__(self, rows):
-        self.rows, self.queries = rows, []
+    def __init__(self, rows, truncated=False):
+        self.rows, self.truncated, self.queries = rows, truncated, []
 
     async def load_scope(self, catalog, batch_ids):
         return Scope(batches=tuple(b for b in SCOPE.batches if b.batch_id in batch_ids), relations=SCOPE.relations)
@@ -59,7 +59,7 @@ class Analytics:
             raise SqlFailed("relation is not allowed")
         return Result(result_id=result_id, sql=checked.text, relations=checked.relations,
                       columns=["batch_id", "iteration", "mean_ms"], types=["text", "int4", "float8"],
-                      rows=self.rows, truncated=False, batch_ids=["batch-0419"], note="mean latency per iteration")
+                      rows=self.rows, truncated=self.truncated, batch_ids=["batch-0419"], note="mean latency per iteration")
 
 
 class Model:
@@ -168,3 +168,26 @@ async def test_a_corrected_figure_reuses_the_result_without_spending_a_query():
     assert await orchestrator(executions, analytics, model, sql_budget={"normal": 0, "graph": 1, "analyze": 8}).run(
         job()) == Outcome.SAVED
     assert len(analytics.queries) == 1 and executions.completed[0][0]["artifacts"]
+
+
+async def test_a_first_row_over_the_byte_limit_is_not_answered_as_no_rows():
+    executions = Executions()
+    model = Model({"action": "query_and_plot", "sql": SQL, "figure": FIGURE},
+                  {"action": "final_answer", "content": "The rows are too wide to read; I aggregated nothing."})
+    assert await orchestrator(executions, Analytics([], truncated=True), model).run(job()) == Outcome.SAVED
+    observed = model.seen[1][-1]["content"]
+    assert "first row" in observed  # the model is told why, and can narrow the query
+    text = executions.completed[0][0]["text"]
+    assert "No rows matched" not in text and "nothing to plot" not in text
+
+
+async def test_a_final_answer_never_calls_an_oversized_result_empty():
+    executions = Executions()
+    artifact = {"type": "plotly", "result_id": "r1", "figure": FIGURE}
+    model = Model({"action": "execute_sql", "sql": SQL},
+                  {"action": "final_answer", "content": "See the chart.", "artifacts": [artifact]},
+                  {"action": "final_answer", "content": "The result is too wide to chart."})
+    await orchestrator(executions, Analytics([], truncated=True), model).run(job(mode="graph"))
+    assert "first row" in model.seen[2][-1]["content"]  # rejected with the reason, not omitted as empty
+    text = executions.completed[0][0]["text"]
+    assert "returned no rows" not in text and text.startswith("The result is too wide to chart.")

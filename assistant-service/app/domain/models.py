@@ -131,6 +131,12 @@ class Result:
     batch_ids: list[str] = field(default_factory=list)
     note: str = ""  # service-written transformation note, e.g. "avg(latency_ms) per iteration from analysis_a."
 
+    @property
+    def empty(self) -> bool:
+        """No row matched. rows is also [] when truncated before the first row (it
+        alone exceeded query_max_bytes): that is not evidence of an empty result."""
+        return not self.rows and not self.truncated
+
     def is_numeric(self, column: str) -> bool:
         return self.types[self.columns.index(column)] in NUMERIC_TYPES
 
@@ -153,7 +159,9 @@ class Result:
             "row_count": None if self.truncated else len(self.rows),
             "truncated": self.truncated,
         }
-        if len(rows) < len(self.rows):
+        if self.truncated and not self.rows:
+            observation["preview"] = "no rows shown: the first row alone exceeds the result size limit"
+        elif len(rows) < len(self.rows):
             observation["preview"] = f"first {len(rows)} of {'at least ' if self.truncated else ''}{len(self.rows)} rows"
         return observation
 

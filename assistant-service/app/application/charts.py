@@ -92,6 +92,10 @@ def _numeric(result: Result, column: str) -> None:
 
 def bind(figure: ModelFigure, result: Result, *, note: str, max_points: int, max_bytes: int) -> dict[str, Any]:
     """A Chart (openapi.yaml) for this figure and result, or ChartRejected."""
+    if result.truncated and not result.rows:
+        raise ChartRejected(
+            f"the first row of {result.result_id} alone exceeds the result size limit. "
+            "Select fewer or narrower columns, or aggregate in SQL.")
     if result.truncated:
         raise ChartRejected(
             f"{result.result_id} is partial (the query hit a row or byte limit). "

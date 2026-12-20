@@ -192,3 +192,17 @@ async def test_executor_refuses_until_verified(db, settings):
     with pytest.raises(SqlFailed, match="disabled"):
         await Executor(db, settings).run(checked("SELECT count(*) AS n FROM analysis_a"),
                                          await scope_for(db, "batch-0419"), "r1")
+
+
+async def test_a_first_row_over_the_byte_limit_is_truncated_not_empty(dsns):
+    from app.infra.database import open_worker_database
+
+    settings = make_settings(dsns, query_max_bytes=10)  # every row is longer than 10 bytes
+    db = await open_worker_database(settings)
+    try:
+        executor = await ready(db, settings)
+        result = await executor.run(checked("SELECT batch_id, latency_ms FROM analysis_a"),
+                                    await scope_for(db, "batch-0419"), "r1")
+        assert result.rows == [] and result.truncated and not result.empty
+    finally:
+        await db.close()

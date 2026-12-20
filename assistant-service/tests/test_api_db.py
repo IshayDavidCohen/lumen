@@ -126,6 +126,19 @@ async def test_rows_over_the_preview_byte_limit_still_chart_and_analyze(dsns):
         assert "no rows" not in reply["text"].lower() and len(reply["artifacts"]) == 1
 
 
+async def test_a_first_row_over_the_query_byte_limit_is_never_reported_as_no_rows(dsns):
+    async with running(dsns, query_max_bytes=10) as api:  # every row is longer than 10 bytes
+        cid = await api.conversation()
+        assert (await api.ask(cid, "Plot mean latency by iteration"))["status"] == "completed"
+        graph = (await api.last_reply(cid))["content"]
+        await api.ask(cid, "What changed?", mode="analyze", batches=("batch-0419", "batch-0420"))
+        analyze = (await api.last_reply(cid))["content"]
+        for reply in (graph, analyze):
+            text = reply["text"].lower()
+            assert "no rows" not in text and "nothing to plot" not in text and "none rows" not in text
+            assert "first row" in text and reply["artifacts"] == []
+
+
 async def test_only_charts_actually_shown_enter_the_trace(api, admin):
     cid = await api.conversation()
     result = await api.ask(cid, "What changed? #mixed", mode="analyze", batches=("batch-0419", "batch-0420"))
