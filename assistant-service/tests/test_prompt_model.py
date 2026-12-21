@@ -9,21 +9,11 @@ import json
 import httpx
 import pytest
 
-from app.application.prompt import build_context, initial_messages
-from app.domain.catalog import load_catalog
 from app.domain.errors import ProviderError
-from app.domain.models import BatchContext, RelationInfo, Scope, Turn
 from app.infra.model import OpenAICompatibleProvider
-from tests.conftest import SERVICE
-
-CATALOG = load_catalog(str(SERVICE / "synthetic" / "catalog.toml"))
-TYPES = {"analysis_a": {"batch_id": "text", "iteration": "integer", "latency_ms": "double precision"},
-         "analysis_b": {"batch_id": "text", "iteration": "integer", "loss_pct": "numeric(5,2)"}}
-SCOPE = Scope(
-    batches=(BatchContext("batch-0419", "run-0419", {"analysis_a": "available", "analysis_b": "available"}),
-             BatchContext("batch-0420", "run-0420", {"analysis_a": "available", "analysis_b": "missing"})),
-    relations={n: RelationInfo(CATALOG.relations[n], TYPES[n]) for n in CATALOG.relations},
-)
+from assistant.application.prompt import build_context, initial_messages
+from assistant.domain import Scope, Turn
+from tests.fakes import SCOPE
 
 
 def context(turns=(), request="What changed?", mode="analyze") -> dict:

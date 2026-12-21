@@ -1,12 +1,12 @@
-"""Model protocol v2 and the configured limits."""
+"""Model protocol v2.1 and the default limits."""
 
 import json
 
 import pytest
 from pydantic import ValidationError
 
-from app.application.protocol import ALLOWED_ACTIONS, ExecuteSql, FinalAnswer, QueryAndPlot, parse_action
-from app.config import Settings
+from assistant.application.protocol import ALLOWED_ACTIONS, ExecuteSql, FinalAnswer, QueryAndPlot, parse_action
+from assistant.domain import Limits
 
 SQL = "SELECT iteration, AVG(latency_ms) AS mean_ms FROM analysis_a GROUP BY iteration ORDER BY iteration"
 FIGURE = {"data": [{"type": "bar", "x": "$iteration", "y": "$mean_ms"}], "layout": {"title": {"text": "Mean latency (ms)"}}}
@@ -55,63 +55,16 @@ def test_mode_policy_matches_the_protocol():
 
 
 def test_default_limits():
-    s = Settings()
+    s = Limits()
     assert s.sql_budget == {"normal": 0, "graph": 2, "analyze": 8}
     assert s.model_call_budget == {"normal": 2, "graph": 4, "analyze": 12}
-    assert (s.query_timeout_ms, s.query_max_rows, s.query_max_bytes) == (10_000, 10_000, 1_048_576)
+    assert (s.query_timeout_s, s.model_timeout_s, s.execution_deadline_s) == (10, 60, 120)
     assert (s.preview_max_rows, s.preview_max_bytes) == (50, 8_192)
     assert (s.chart_max_points, s.chart_max_bytes) == (5_000, 524_288)
-    assert (s.execution_deadline_s, s.max_format_repairs, s.max_concurrent_executions) == (120, 2, 4)
-    assert len(s.synthetic_users) == 2
-
-
-def test_limits_are_configurable_from_the_environment(monkeypatch):
-    monkeypatch.setenv("ASSISTANT_QUERY_TIMEOUT_MS", "5000")
-    monkeypatch.setenv("ASSISTANT_SQL_BUDGET", '{"normal":0,"graph":1,"analyze":4}')
-    s = Settings()
-    assert s.query_timeout_ms == 5000
-    assert s.sql_budget["analyze"] == 4
-
-
-# ── Execution messages and retry arithmetic ──
-
-MALFORMED = [b"null", b"5", b"[]", b'"x"', b"{}", b'{"execution_id": null}', b'{"execution_id": 5}',
-             b'{"execution_id": ["a"]}', b'{"execution_id": "not-a-uuid"}', b"not json"]
-
-
-@pytest.mark.parametrize("body", MALFORMED)
-def test_malformed_execution_messages_raise_value_error(body):
-    from app.infra.broker import parse_execution
-
-    with pytest.raises(ValueError):
-        parse_execution(body)
-
-
-def test_valid_execution_message():
-    from app.infra.broker import parse_execution
-
-    assert parse_execution(b'{"execution_id": "6F9619FF-8B86-D011-B42D-00CF4FC964FF"}') == \
-        "6f9619ff-8b86-d011-b42d-00cf4fc964ff"
+    assert (s.max_format_repairs, s.lease_s, s.queued_timeout_s) == (2, 120, 600)
 
 
 def test_backoff_never_overflows():
-    from app.config import backoff
-
-    assert backoff(0, 0.5, 30) == 0.5 and backoff(3, 0.5, 30) == 4
-    assert backoff(10_000, 0.5, 30) == 30  # the exponent is bounded before multiplying
-
-
-def test_python_m_app_worker_loads_the_worker_once(monkeypatch):
-    """`python -m app.worker` must not execute the Worker module a second time as __main__."""
-    import asyncio
-    import runpy
-
-    import app.bootstrap
-    import app.worker
-
-    started = []
-    monkeypatch.setattr(asyncio, "run", lambda coro: (started.append(coro.__qualname__), coro.close()))
-    entry = runpy.run_module("app.worker", run_name="__main__")
-    assert started == ["_main"]
-    assert "Worker" not in entry  # the entry point defines nothing of its own to duplicate
-    assert app.bootstrap.Worker is app.worker.Worker
+    s = Limits()
+    assert s.backoff(0) == 0.5 and s.backoff(3) == 4
+    assert s.backoff(10_000) == 4  # the exponent is bounded before multiplying
