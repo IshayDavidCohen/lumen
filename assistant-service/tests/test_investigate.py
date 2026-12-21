@@ -219,7 +219,8 @@ def test_limits_reject_a_lease_shorter_than_one_step_plus_the_save():
 
 
 def test_the_core_imports_without_infrastructure():
-    code = ("import sys, assistant.application.investigate; "
+    code = ("import sys, assistant.application.investigate, assistant.application.conversations, "
+            "assistant.application.process_execution; "
             "loaded = {m.split('.')[0] for m in sys.modules}; "
             "print(sorted(loaded & {'sqlalchemy', 'psycopg', 'celery', 'kombu', 'aio_pika', 'httpx', "
             "'fastapi', 'scoped_sql', 'dev', 'app'}))")

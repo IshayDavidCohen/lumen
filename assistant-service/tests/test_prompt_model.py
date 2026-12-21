@@ -9,10 +9,9 @@ import json
 import httpx
 import pytest
 
-from app.domain.errors import ProviderError
-from app.infra.model import OpenAICompatibleProvider
 from assistant.application.prompt import build_context, initial_messages
-from assistant.domain import Scope, Turn
+from assistant.domain import ProviderError, Scope, Turn
+from assistant.infrastructure.llm import OpenAICompatibleClient
 from tests.fakes import SCOPE
 
 
@@ -77,11 +76,11 @@ def test_normal_mode_gets_no_relations():
     assert context(mode="normal")["relations"] == []
 
 
-def provider(handler, **kw) -> OpenAICompatibleProvider:
-    return OpenAICompatibleProvider("http://model.invalid/v1", "lumen-model", "k", transport=httpx.MockTransport(handler), **kw)
+def provider(handler, **kw) -> OpenAICompatibleClient:
+    return OpenAICompatibleClient("http://model.invalid/v1", "lumen-model", "k", transport=httpx.MockTransport(handler), **kw)
 
 
-async def test_openai_provider_request_shape():
+def test_openai_provider_request_shape():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -91,12 +90,12 @@ async def test_openai_provider_request_shape():
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"action":"final_answer","content":"x"}'}}]})
 
     p = provider(handler, json_mode=True)
-    text = await p.complete([{"role": "user", "content": "hi"}], timeout=5)
+    text = p.complete([{"role": "user", "content": "hi"}], 5)
     assert text == '{"action":"final_answer","content":"x"}'
     assert seen["url"] == "http://model.invalid/v1/chat/completions" and seen["auth"] == "Bearer k"
     assert seen["body"] == {"model": "lumen-model", "messages": [{"role": "user", "content": "hi"}], "temperature": 0,
                             "response_format": {"type": "json_object"}}
-    await p.close()
+    p.close()
 
 
 @pytest.mark.parametrize("response,message", [
@@ -104,15 +103,15 @@ async def test_openai_provider_request_shape():
     (httpx.Response(200, json={"unexpected": True}), "unexpected response"),
     (httpx.Response(200, text="not json"), "unexpected response"),
 ])
-async def test_openai_provider_errors_are_sanitized(response, message):
+def test_openai_provider_errors_are_sanitized(response, message):
     p = provider(lambda request: response)
     with pytest.raises(ProviderError, match=message):
-        await p.complete([], timeout=5)
+        p.complete([], 5)
 
 
-async def test_openai_provider_unreachable():
+def test_openai_provider_unreachable():
     def handler(request):
         raise httpx.ConnectError("refused")
 
     with pytest.raises(ProviderError, match="could not be reached"):
-        await provider(handler).complete([], timeout=5)
+        provider(handler).complete([], 5)

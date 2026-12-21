@@ -32,9 +32,10 @@ class Limits:
     """Budgets and timeouts. Construct with keyword overrides from your configuration.
 
     The lease: a running execution renews it at every checkpoint (before each
-    model call, each query and the final save). It must outlast the longest
-    step between two checkpoints, or a healthy run loses its lease and its
-    result. Checked here, so a bad combination fails at startup.
+    model call and each query). It must outlast the longest step after a
+    checkpoint (a model call or a query) plus the final save with all its
+    retries, or a healthy run loses its lease and its result. Checked here, so
+    a bad combination fails at startup.
     """
 
     sql_budget: dict[str, int] = field(default_factory=lambda: {"normal": 0, "graph": 2, "analyze": 8})
