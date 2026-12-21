@@ -1,14 +1,15 @@
-# Approved relations for the synthetic ETL tables (synthetic/etl.sql).
+# Approved relations for the synthetic ETL tables (dev/etl.sql), for the
+# reference implementation (scoped_sql/).
 #
 # This file is the single source of truth for what generated SQL may read:
-#   - python -m app.migrate generates one restricted view per relation in
+#   - python -m scoped_sql.views generates one restricted view per relation in
 #     assistant_scope, exposing batch_id plus the columns listed here;
-#   - the SQL guard allows only these relation names;
-#   - the prompt describes these relations, columns, units and grouping keys.
+#   - load_context describes these relations, columns, units and grouping keys
+#     to the Assistant, whose SQL guard then allows only these names.
 # Column types are read from the database, not repeated here.
 #
-# A deployment supplies its own catalog (ASSISTANT_CATALOG_PATH) naming the
-# real on-prem tables. The relation name must match analysis_metadata.analysis.
+# A deployment supplies its own catalog naming the real on-prem tables. The
+# relation name must match analysis_metadata.analysis.
 
 [relations.analysis_a]
 source = "etl.analysis_a"

@@ -1,16 +1,18 @@
--- Lumen Assistant: roles and schemas. Deployment SQL, run once by a DBA.
+-- Reference implementation (scoped_sql): roles and schema. Deployment SQL, run
+-- once by a DBA.
 --
 --   psql -v ON_ERROR_STOP=1 \
 --        -v owner_password=... -v app_password=... -v reader_password=... \
---        -f deploy/roles.sql
+--        -f scoped_sql/roles.sql
 --
--- Creates three roles and two schemas. It changes no existing table, no
+-- Creates three roles and one schema. It changes no existing table, no
 -- PUBLIC privilege and no server setting.
 --
---   assistant_owner   Migrations only (python -m app.migrate). Owns the
---                     assistant and assistant_scope schemas and the views.
---   assistant_app     The service: conversation storage, grants, context lookup.
---   assistant_reader  Generated SQL. Can read the assistant_scope views only.
+--   assistant_owner   Deploy tooling only (python -m scoped_sql.views). Owns the
+--                     assistant_scope schema, the grants table and the views.
+--   assistant_app     The service's app engine: grants, ETL metadata lookup.
+--   assistant_reader  Generated SQL (the reader engine). Can read the
+--                     assistant_scope views only.
 --
 -- Afterwards, grant the read access listed at the end of this file.
 
@@ -25,18 +27,17 @@ ALTER ROLE assistant_reader SET search_path = assistant_scope;
 ALTER ROLE assistant_reader SET statement_timeout = '60s';
 ALTER ROLE assistant_reader SET idle_in_transaction_session_timeout = '60s';
 
-CREATE SCHEMA assistant AUTHORIZATION assistant_owner;
 CREATE SCHEMA assistant_scope AUTHORIZATION assistant_owner;
 
 -- ── Read access on existing ETL tables (adapt the names) ─────────────────
--- Context resolution, in application code (app/etl_access.py):
+-- Context resolution (scoped_sql/analytics.py, load_context):
 --   GRANT USAGE ON SCHEMA etl TO assistant_app;
 --   GRANT SELECT ON etl.batches, etl.analysis_metadata TO assistant_app;
 --
 -- The views read the approved source tables as their owner. Print the exact
 -- statements for your catalog with:
---   python -m app.migrate --print-source-grants
+--   python -m scoped_sql.views --print-source-grants
 --
 -- Never grant ETL tables to assistant_reader, or to PUBLIC: the service checks
--- at startup that the reader cannot read them directly and disables generated
--- SQL if it can.
+-- before the first query that the reader cannot read them directly and
+-- refuses generated SQL if it can.

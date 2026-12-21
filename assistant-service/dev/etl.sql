@@ -1,8 +1,8 @@
 -- SYNTHETIC SEED: local development and tests only. Never run in a deployment.
 --
 -- Stands in for the existing on-prem ETL tables and for the DBA's read grants
--- (deploy/roles.sql, end). Run as a superuser after deploy/roles.sql and before
--- python -m app.migrate. All values are invented.
+-- (scoped_sql/roles.sql, end). Run as a superuser after scoped_sql/roles.sql and before
+-- the dev setup (dev/setup.py). All values are invented.
 --
 --   batch-0419  synthetic-user-1  analysis_a, analysis_b
 --   batch-0420  synthetic-user-1  analysis_a only (analysis_b missing)
@@ -63,15 +63,15 @@ INSERT INTO etl.analysis_b VALUES
     ('batch-0419', 0, 0.10), ('batch-0419', 1, 0.20), ('batch-0419', 2, 1.50),
     ('batch-0421', 0, 99.90), ('batch-0421', 1, 99.90), ('batch-0421', 2, 99.90);
 
--- Synthetic ownership, read by app/authz.py SyntheticAuthorizer. Production
--- replaces the authorizer, not this table.
+-- Synthetic ownership, read by dev/wiring.py (readable_batches). Production
+-- supplies its own readable_batches, not this table.
 CREATE SCHEMA synthetic_auth;
 CREATE TABLE synthetic_auth.batch_access (user_id text NOT NULL, batch_id text NOT NULL, PRIMARY KEY (user_id, batch_id));
 INSERT INTO synthetic_auth.batch_access VALUES
     ('synthetic-user-1', 'batch-0419'), ('synthetic-user-1', 'batch-0420'),
     ('synthetic-user-1', 'batch-0422'), ('synthetic-user-2', 'batch-0421');
 
--- The DBA's read grants (deploy/roles.sql, end), for the synthetic tables.
+-- The DBA's read grants (scoped_sql/roles.sql, end), for the synthetic tables.
 GRANT USAGE ON SCHEMA etl TO assistant_app, assistant_owner;
 GRANT SELECT ON etl.batches, etl.analysis_metadata TO assistant_app;
 GRANT SELECT ON etl.analysis_a, etl.analysis_b TO assistant_owner;
