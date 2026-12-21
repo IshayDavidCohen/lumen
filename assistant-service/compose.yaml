@@ -1,16 +1,23 @@
-# Local development only: synthetic PostgreSQL 17, RabbitMQ 4.3, migrations,
-# assistant-api, assistant-worker (scripted model) and the synthetic outbox
+# Local development only: synthetic PostgreSQL 17, RabbitMQ, setup, the API,
+# a Celery worker (scripted model), Celery Beat and the synthetic outbox
 # publisher. All credentials here are local placeholders.
 #
 #   docker compose -f assistant-service/compose.yaml up --build
-#   docker compose -f assistant-service/compose.yaml up --scale assistant-worker=2
+#   docker compose -f assistant-service/compose.yaml up --scale worker=2
 #
 # Then run Lumen with VITE_ASSISTANT_MOCK=false VITE_ASSISTANT_BASE_URL=http://localhost:8100
 name: lumen-assistant
 
 x-dev-password: &password ${ASSISTANT_DEV_PASSWORD:-assistant-dev}
-x-app-db: &app-db postgresql://assistant_app:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@db/lumen
-x-amqp: &amqp amqp://assistant:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@rabbitmq/
+x-amqp: &amqp amqp://assistant:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@rabbitmq//
+x-assistant-env: &assistant-env
+  ASSISTANT_DATABASE_URL: postgresql://assistant_app:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@db/lumen
+  ASSISTANT_READER_DATABASE_URL: postgresql://assistant_reader:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@db/lumen
+  ASSISTANT_BROKER_URL: *amqp
+  ASSISTANT_LIMITS: ${ASSISTANT_LIMITS:-}
+x-image: &image
+  build: { context: ., target: runtime }
+  image: lumen-assistant-service:local
 
 services:
   db:
@@ -20,17 +27,17 @@ services:
       POSTGRES_DB: lumen
       ASSISTANT_DEV_PASSWORD: *password
     volumes:
-      - ./deploy/roles.sql:/seed/roles.sql:ro
-      - ./synthetic/etl.sql:/seed/etl.sql:ro
-      - ./synthetic/outbox.sql:/seed/outbox.sql:ro
-      - ./synthetic/initdb.sh:/docker-entrypoint-initdb.d/10-assistant.sh:ro
+      - ./scoped_sql/roles.sql:/seed/roles.sql:ro
+      - ./dev/etl.sql:/seed/etl.sql:ro
+      - ./dev/outbox.sql:/seed/outbox.sql:ro
+      - ./dev/initdb.sh:/docker-entrypoint-initdb.d/10-assistant.sh:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-d", "lumen"]
       interval: 2s
       retries: 30
 
   rabbitmq:
-    image: rabbitmq:4.3.9-alpine  # quorum queues; 4.3 delivery-limit semantics (ARCHITECTURE.md)
+    image: rabbitmq:4.3.9-alpine
     environment:
       RABBITMQ_DEFAULT_USER: assistant
       RABBITMQ_DEFAULT_PASS: *password
@@ -39,43 +46,45 @@ services:
       interval: 3s
       retries: 40
 
-  migrate:
-    build: { context: ., target: runtime }
-    command: ["python", "-m", "app.migrate"]
+  setup:
+    <<: *image
+    command: ["python", "-m", "dev.setup"]
     environment:
       ASSISTANT_OWNER_DATABASE_URL: postgresql://assistant_owner:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@db/lumen
     depends_on:
       db: { condition: service_healthy }
 
-  assistant-api:
-    build: { context: ., target: runtime }
-    command: ["python", "-m", "app.api"]
+  api:
+    <<: *image
     ports: ["127.0.0.1:8100:8100"]
-    environment:
-      ASSISTANT_API_DATABASE_URL: *app-db
+    environment: *assistant-env
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      setup: { condition: service_completed_successfully }
 
-  assistant-worker:
-    build: { context: ., target: runtime }
-    command: ["python", "-m", "app.worker"]
-    environment:
-      ASSISTANT_WORKER_DATABASE_URL: *app-db
-      ASSISTANT_READER_DATABASE_URL: postgresql://assistant_reader:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@db/lumen
-      ASSISTANT_RABBITMQ_URL: *amqp
+  worker:
+    <<: *image
+    command: ["celery", "-A", "dev.worker", "worker", "--concurrency", "4", "--loglevel", "INFO"]
+    environment: *assistant-env
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      setup: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  beat:
+    <<: *image
+    command: ["celery", "-A", "dev.worker", "beat", "--loglevel", "INFO", "--schedule", "/tmp/celerybeat-schedule"]
+    environment:
+      ASSISTANT_BROKER_URL: *amqp
+      ASSISTANT_RECOVERY_INTERVAL_S: ${ASSISTANT_RECOVERY_INTERVAL_S:-30}
+    depends_on:
       rabbitmq: { condition: service_healthy }
 
   # SYNTHETIC stand-in for the existing production outbox publisher.
   outbox-publisher:
-    build: { context: ., target: runtime }
-    command: ["python", "-m", "synthetic.outbox_publisher"]
-    volumes:
-      - ./synthetic/outbox_publisher.py:/srv/assistant/synthetic/outbox_publisher.py:ro
+    <<: *image
+    command: ["python", "-m", "dev.outbox_publisher"]
     environment:
       ASSISTANT_OUTBOX_DATABASE_URL: postgresql://synthetic_outbox_publisher:${ASSISTANT_DEV_PASSWORD:-assistant-dev}@db/lumen
-      ASSISTANT_RABBITMQ_URL: *amqp
+      ASSISTANT_BROKER_URL: *amqp
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      setup: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }

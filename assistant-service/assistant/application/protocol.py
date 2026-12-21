@@ -2,7 +2,7 @@
 
 The model answers with exactly one JSON object, one of three actions. Anything
 else (unknown fields, Markdown fences, prose around the JSON, several objects)
-is a format error the orchestrator may repair at most max_format_repairs times.
+is a format error the loop (investigate.py) may repair at most max_format_repairs times.
 """
 
 from typing import Annotated, Any, Literal

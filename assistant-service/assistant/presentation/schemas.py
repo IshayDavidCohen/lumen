@@ -1,5 +1,5 @@
 """HTTP models. They mirror openapi.yaml (components.schemas) one to one.
-Content, Chart and Figure live in domain/models.py and are re-exported here.
+Content, Chart and Figure live in assistant/domain.py and are re-exported here.
 
 The model protocol in application/protocol.py is a separate, internal contract: nothing
 here exposes raw model actions.
@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, StringConstraints, model_validator
 
 # Reply content is shared with the application (validated before a reply is stored).
-from ..domain.models import Chart, Content, Figure, NonEmpty, NotNull, OmitNone, Strict, unique_batch_ids
+from ..domain import Chart, Content, Figure, NonEmpty, NotNull, OmitNone, Strict, unique_batch_ids
 
 Mode = Literal["normal", "graph", "analyze"]
 ExecutionStatus = Literal["queued", "running", "completed", "failed", "cancelled"]

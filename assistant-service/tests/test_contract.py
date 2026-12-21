@@ -16,9 +16,13 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 from pydantic import TypeAdapter, ValidationError
 
-from app.api import schemas
-from app.config import Settings
-from app.main import create_app
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+
+from assistant import bootstrap
+from assistant.presentation import routes, schemas
+from dev.app import create_app
 
 REPO = Path(__file__).resolve().parents[2]
 OPENAPI_PATH = REPO / "Lumen-Assistant-M0" / "lumen-assistant" / "openapi.yaml"
@@ -165,9 +169,14 @@ def test_service_documents_the_contract_schemas():
 # ── Identity and error shape ─────────────────────────────────
 
 
+@pytest.fixture(autouse=True)
+def _unconfigured(monkeypatch):
+    monkeypatch.setattr(bootstrap, "container", None)  # no database: routes validate, then answer 503
+
+
 @pytest.fixture
 def client() -> TestClient:
-    return TestClient(create_app(Settings()))  # no database: routes validate, then answer 503
+    return TestClient(create_app())
 
 
 def test_both_synthetic_users_are_accepted(client: TestClient):
@@ -224,23 +233,25 @@ class FakeService:
     def __init__(self):
         self.calls = []
 
-    async def submit(self, user, conversation_id, mode, text, batch_ids, key):
+    def submit(self, user, conversation_id, mode, text, batch_ids, key):
         self.calls.append((user, conversation_id, mode, text, batch_ids, key))
         return {"execution_id": "e-1", "status": "queued"}, True
 
-    async def get_execution(self, user, execution_id):
-        from app.domain.errors import NotFound
+    def get_execution(self, user, execution_id):
+        from assistant.domain import NotFound
 
         raise NotFound("Execution not found")
 
+    def list_conversations(self, user):
+        from assistant.domain import Unavailable
 
-def test_routes_call_the_service_and_map_domain_errors():
-    from app.dependencies import conversation_service
+        raise Unavailable("connection refused")
 
-    app = create_app(Settings())
+
+def test_routes_call_the_service_and_map_domain_errors(monkeypatch):
     fake = FakeService()
-    app.dependency_overrides[conversation_service] = lambda: fake
-    client = TestClient(app)
+    monkeypatch.setattr(bootstrap, "container", SimpleNamespace(conversations=fake))
+    client = TestClient(create_app())
     key = str(uuid4())
     response = submit(client, graph_body(), key)
     assert response.status_code == 202 and response.json() == {"execution_id": "e-1", "status": "queued"}
@@ -248,17 +259,16 @@ def test_routes_call_the_service_and_map_domain_errors():
     assert fake.calls == [("synthetic-user-1", "conv-0001", "graph", body["content"], body["batch_ids"], UUID(key))]
     missing = client.get("/assistant/executions/e-9")
     assert missing.status_code == 404 and missing.json() == {"code": "SERVER_ERROR", "message": "Execution not found"}
+    down = client.get("/assistant/conversations")
+    assert down.status_code == 503
+    assert down.json() == {"code": "SERVER_ERROR", "message": "The assistant database is unavailable. Try again shortly."}
 
 
-def test_identity_uses_the_settings_the_app_was_created_with():
-    app = create_app(Settings(synthetic_users=("tester-a", "tester-b"), synthetic_user_header="X-Test-User"))
-    app.dependency_overrides[__import__("app.dependencies").dependencies.conversation_service] = FakeService
+def test_the_router_needs_the_host_to_supply_identity(monkeypatch):
+    monkeypatch.setattr(bootstrap, "container", SimpleNamespace(conversations=FakeService()))
+    app = FastAPI()
+    app.include_router(routes.router)
     client = TestClient(app)
-
-    def ask(headers):
-        return client.get("/assistant/executions/e-1", headers=headers)
-
-    assert ask({}).status_code == 404  # tester-a, this app's default user, reaches the service
-    assert ask({"X-Test-User": "tester-b"}).status_code == 404
-    assert ask({"X-Test-User": "synthetic-user-1"}).status_code == 401  # the global default is not accepted
-    assert ask({"X-Lumen-Dev-User": "tester-b"}).status_code == 404  # another header is ignored: default user
+    assert client.get("/assistant/executions/e-1").status_code == 401  # the placeholder refuses everyone
+    app.dependency_overrides[routes.current_user] = lambda: "someone"
+    assert client.get("/assistant/executions/e-1").status_code == 404  # the host's user reaches the service

@@ -1,7 +1,7 @@
-"""ScriptedProvider: a deterministic stand-in for the model.
+"""SYNTHETIC: a deterministic stand-in for the model, for local development and tests.
 
 It reads the same prompt a real model would (CONTEXT, OBSERVATION and SERVICE
-messages, application/prompt.py) and answers with protocol actions, so the orchestrator,
+messages, assistant/application/prompt.py) and answers with protocol actions, so the loop,
 SQL execution and chart binding run exactly as they will with the on-prem
 model. It covers the PRODUCT.md demonstration:
 
@@ -13,17 +13,21 @@ model. It covers the PRODUCT.md demonstration:
   Normal   any                                -> final_answer, no data
 
 Markers in the request inject faults for tests (#fail, #malformed, ...): see
-_faults below. Not used in production.
+_faults below. A pause longer than the call's timeout ends as a real HTTP call
+would: ProviderError after timeout_s. Never deployed.
+
+    complete = ScriptedModel().complete     # (messages, timeout_s) -> str
 """
 
-import asyncio
+import time
 import json
 import re
 from typing import Any
 
-from ..application.ports import PromptMessage
-from ..application.prompt import CONTEXT, OBSERVATION, SERVICE
-from ..domain.errors import ProviderError
+from assistant.application.prompt import CONTEXT, OBSERVATION, SERVICE
+from assistant.domain import ProviderError
+
+PromptMessage = dict[str, str]
 
 TITLE = "Mean latency by iteration (ms)"
 LATENCY = "analysis_a"
@@ -67,11 +71,18 @@ def _final(content: str, **extra: Any) -> dict[str, Any]:
     return {"action": "final_answer", "content": content, **extra}
 
 
-class ScriptedProvider:
+def _pause(seconds: float, timeout_s: float) -> None:
+    if seconds >= timeout_s:
+        time.sleep(timeout_s)
+        raise ProviderError("The model did not answer in time")
+    time.sleep(seconds)
+
+
+class ScriptedModel:
     def __init__(self) -> None:
         self._failed: set[str] = set()  # #fail fails once per request text, so Retry recovers
 
-    async def complete(self, messages: list[PromptMessage], *, timeout: float) -> str:
+    def complete(self, messages: list[PromptMessage], timeout_s: float) -> str:
         context = next(p for m in messages if (p := _payload(m, CONTEXT)) is not None)
         observations = [p for m in messages if (p := _payload(m, OBSERVATION)) is not None]
         service = [m["content"] for m in messages if m["role"] == "user" and m["content"].startswith(SERVICE)]
@@ -79,7 +90,7 @@ class ScriptedProvider:
 
         if service and "budget" in service[-1]:
             return json.dumps(self._summary(observations))
-        faulty = await self._faults(context["request"], observations, service, previous)
+        faulty = self._faults(context["request"], observations, service, previous, timeout_s)
         if faulty is not None:
             return faulty
         mode = context["mode"]
@@ -170,17 +181,17 @@ class ScriptedProvider:
 
     # ── Fault injection for tests ──
 
-    async def _faults(self, request: str, observations: list[dict[str, Any]], service: list[str],
-                      previous: list[str]) -> str | None:
+    def _faults(self, request: str, observations: list[dict[str, Any]], service: list[str],
+                previous: list[str], timeout_s: float) -> str | None:
         if "#fail" in request and request not in self._failed:
             self._failed.add(request)
             raise ProviderError("Simulated model failure (#fail). Retry to recover.")
         if "#slow" in request:
-            await asyncio.sleep(3600)
+            _pause(3600, timeout_s)  # never answers: the call times out
         if "#wait" in request and not observations:
-            await asyncio.sleep(1.5)  # long enough to restart or crash something meanwhile
+            _pause(1.5, timeout_s)  # long enough to restart or crash something meanwhile
         if "#hold" in request and not observations:
-            await asyncio.sleep(20)  # spans a broker restart
+            _pause(20, timeout_s)  # spans a broker or worker restart
         if "#malformed-always" in request:
             return 'Sure! {"action":"final_answer","content":"x"}'
         if "#malformed" in request and not service:

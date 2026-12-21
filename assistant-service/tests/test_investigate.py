@@ -4,6 +4,7 @@ No FastAPI, PostgreSQL, RabbitMQ, Celery or worker."""
 import json
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -226,3 +227,12 @@ def test_the_core_imports_without_infrastructure():
             "'fastapi', 'scoped_sql', 'dev', 'app'}))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
     assert out.strip() == "[]"
+
+
+def test_a_model_call_cut_short_by_the_deadline_reports_the_deadline():
+    def times_out(messages, timeout_s):
+        time.sleep(timeout_s)
+        raise ProviderError("The model did not answer in time")
+
+    with pytest.raises(Failed, match="Timed out after 1 s"):
+        ask(times_out, Analytics(ROWS), execution_deadline_s=1)

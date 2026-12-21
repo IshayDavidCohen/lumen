@@ -127,7 +127,11 @@ class _Run:
                 self.calls_left = min(self.calls_left, 1)
                 self.messages.append({"role": "user", "content": prompt.service(SUMMARY)})
             self.checkpoint()
-            text = self.complete(self.messages, self.time_left(self.limits.model_timeout_s))
+            try:
+                text = self.complete(self.messages, self.time_left(self.limits.model_timeout_s))
+            except ProviderError:
+                self.time_left(0)  # a call cut short by the deadline reports the deadline
+                raise
             self.calls_left -= 1
             self.messages.append({"role": "assistant", "content": text})
 

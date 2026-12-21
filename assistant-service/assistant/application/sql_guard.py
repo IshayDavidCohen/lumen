@@ -1,6 +1,7 @@
 """Application-enforced SQL restrictions (defense in depth).
 
-The database enforces scope on its own (the catalog's views from migrate.py, grants, reader role).
+Scope is enforced again, independently, by the Analytics implementation (the
+reference, scoped_sql/: generated views, per-transaction grants, a read-only role).
 This guard rejects anything outside the approved shape before it reaches the
 database, and gives the model a clear reason:
 
