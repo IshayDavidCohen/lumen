@@ -15,6 +15,8 @@ from celery import Celery
 
 from assistant.presentation.tasks import EXPIRE_STALE
 
+RECOVERY_INTERVAL_S = float(os.environ.get("ASSISTANT_RECOVERY_INTERVAL_S", "30"))
+
 app = Celery("assistant_dev", broker=os.environ.get("ASSISTANT_BROKER_URL", "amqp://guest:guest@localhost//"),
              include=["assistant.presentation.tasks"])
 app.conf.update(
@@ -25,7 +27,8 @@ app.conf.update(
     broker_connection_retry_on_startup=True,
     worker_hijack_root_logger=False,
     beat_schedule={"assistant-expire-stale": {
-        "task": EXPIRE_STALE, "schedule": float(os.environ.get("ASSISTANT_RECOVERY_INTERVAL_S", "30"))}},
+        "task": EXPIRE_STALE, "schedule": RECOVERY_INTERVAL_S,
+        "options": {"expires": RECOVERY_INTERVAL_S}}},  # runs missed while no worker was up are dropped
 )
 
 if os.environ.get("ASSISTANT_DATABASE_URL"):  # the worker; Beat only publishes

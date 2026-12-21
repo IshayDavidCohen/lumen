@@ -214,37 +214,39 @@ if section("controls"):
 # ── Resilience ──
 if section("worker-stopped"):
     cid = conversation()
-    compose("stop", "assistant-worker")
+    compose("stop", "worker")
     status, body, _ = submit(cid, "Plot mean latency by iteration")
     time.sleep(3)
     check("worker stopped: the reply stays queued", wait(body["execution_id"], until=("queued",))["status"] == "queued")
-    compose("start", "assistant-worker")
+    compose("start", "worker")
     check("worker started: the queued reply completes", wait(body["execution_id"])["status"] == "completed")
 
 if section("worker-killed"):
     cid = conversation()
     status, body, _ = submit(cid, "Plot mean latency by iteration #slow")
     wait(body["execution_id"], until=("running",))
-    compose("kill", "assistant-worker")
+    compose("kill", "worker")
     started = time.monotonic()
     failed = wait(body["execution_id"], until=("failed",), timeout=10)
     check("worker killed: still running while the lease lasts", failed["status"] == "running", str(failed))
-    compose("start", "assistant-worker")  # its sweep fails the expired execution
-    failed = wait(body["execution_id"], until=("failed",), timeout=60)
-    check(f"worker killed: failed after the lease ({time.monotonic() - started:.0f} s)",
+    # A worker comes back: the unacknowledged message is redelivered and skipped (never re-run), and
+    # the recovery task Beat schedules fails the execution once its lease (120 s) has expired.
+    compose("start", "worker")
+    failed = wait(body["execution_id"], until=("failed",), timeout=200)
+    check(f"worker killed: failed by recovery after the lease ({time.monotonic() - started:.0f} s)",
           failed["status"] == "failed" and "Retry to run it again" in failed.get("error", ""), str(failed))
     done, _ = ask(cid, "Plot mean latency by iteration")
     check("Retry after the crash completes", done["status"] == "completed")
 
 if section("api-down"):
     cid = conversation()
-    compose("stop", "assistant-api")
+    compose("stop", "api")
     try:
         call("GET", "/assistant/conversations", timeout=3)
         check("API down: connection refused (frontend shows 'Unable to connect')", False)
     except (urllib.error.URLError, ConnectionError, OSError):
         check("API down: connection refused (frontend shows 'Unable to connect')", True)
-    compose("start", "assistant-api")
+    compose("start", "api")
     for _ in range(40):
         try:
             if call("GET", f"/assistant/conversations/{cid}", timeout=2)[0] == 200:
@@ -348,12 +350,18 @@ if section("m4-cancel"):
     time.sleep(1.5)
     active = psql("SELECT count(*) FROM pg_stat_activity WHERE usename = 'assistant_reader' AND state = 'active'")
     call("POST", f"/assistant/executions/{eid}/cancel")
-    time.sleep(2.5)
-    left = psql("SELECT count(*) FROM pg_stat_activity WHERE usename = 'assistant_reader' AND state = 'active'")
+    for _ in range(30):  # the query runs to its 10 s limit; the next checkpoint stops the run
+        left = psql("SELECT count(*) FROM pg_stat_activity WHERE usename = 'assistant_reader' AND state = 'active'")
+        if left == "0":
+            break
+        time.sleep(0.5)
     grants = psql("SELECT count(*) FROM assistant_scope.grants")
-    check("cancel during SQL: the server query stops, scope grants removed",
+    check("cancel during SQL: the query ends at its time limit, scope grants removed",
           active == "1" and left == "0" and grants == "0", f"active {active} -> {left}, grants {grants}")
-    check("cancel during SQL: stays cancelled", wait(eid, timeout=5)["status"] == "cancelled")
+    time.sleep(1)
+    _, session, _ = call("GET", f"/assistant/conversations/{cid}")
+    check("cancel during SQL: stays cancelled, nothing written", wait(eid, timeout=5)["status"] == "cancelled"
+          and session["messages"][-1]["content"] == {"text": "", "artifacts": []})
     done, _ = ask(cid, "Plot mean latency by iteration")
     status, again, _ = call("POST", f"/assistant/executions/{done['execution_id']}/cancel")
     check("cancel after completion keeps the result", again["status"] == "completed", str(again))
@@ -386,7 +394,7 @@ if section("m4-restart"):
     after = body["execution_id"]
     check("broker restart: the held reply completes", wait(held, timeout=90)["status"] == "completed")
     check("broker restart: a reply submitted meanwhile completes", wait(after, timeout=90)["status"] == "completed")
-    compose("restart", "assistant-api", "assistant-worker", "outbox-publisher")
+    compose("restart", "api", "worker", "beat", "outbox-publisher")
     for _ in range(60):
         try:
             if call("GET", "/assistant/conversations")[0] == 200:
@@ -398,9 +406,9 @@ if section("m4-restart"):
           and len(call("GET", f"/assistant/conversations/{cid}")[1]["messages"]) == 4)
 
 if section("m4-oversize"):
-    compose("stop", "assistant-worker")
+    compose("stop", "worker")
     subprocess.run([*COMPOSE, "run", "-d", "--rm", "--name", "assistant-worker-m4", "-e",
-                    "ASSISTANT_CHART_MAX_POINTS=5", "assistant-worker"], check=True, capture_output=True)
+                    'ASSISTANT_LIMITS={"chart_max_points": 5}', "worker"], check=True, capture_output=True)
     try:
         cid = conversation()
         done, reply = ask(cid, f"#raw latency {uuid.uuid4().hex[:4]}")
@@ -409,7 +417,7 @@ if section("m4-oversize"):
               done["status"] == "completed" and points == 3, f"{done['status']} {points}")
     finally:
         subprocess.run(["docker", "rm", "-f", "assistant-worker-m4"], capture_output=True)
-        compose("start", "assistant-worker")
+        compose("start", "worker")
 
 failed = [r for r in RESULTS if not r[1]]
 print(f"\n{len(RESULTS) - len(failed)}/{len(RESULTS)} checks passed")
